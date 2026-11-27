@@ -3,7 +3,7 @@ type: Spec
 id: SPEC-271
 title: "An Upload Re-renders Its Own Row and Nothing Else"
 description: "Narrows what an upload's progress costs the browser: the Files page no longer renders on a progress event, progress is coalesced and a repeat commits nothing, one row of the uploads list renders per tick, and a batch of files refreshes its folder at most once every two seconds."
-spec_status: Draft
+spec_status: Completed
 depends_on: []
 arc: render-scope
 arc_order: 1
