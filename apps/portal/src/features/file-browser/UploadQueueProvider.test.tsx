@@ -4,9 +4,9 @@ import {createElement, type ReactNode} from 'react';
 import {QueryClientProvider} from '@tanstack/react-query';
 import {createTestQueryClient} from '../../test/renderWithProviders';
 import {UploadQueueProvider} from './UploadQueueProvider';
-import {useUploadQueue} from './uploadQueueContext';
+import {useUploadActions, useUploadItems, useUploadQueue} from './uploadQueueContext';
 import {uploadQueueReducer, initialUploadQueueState, type UploadQueueState} from './uploadQueueContext';
-import {UPLOAD_CONCURRENCY, type UploadItem} from './upload.types';
+import {UPLOAD_CONCURRENCY, UPLOAD_LISTING_REFRESH_MS, type UploadItem} from './upload.types';
 import {uploadFile} from './fileBrowser.service';
 import {apiRequest} from '../../lib/apiClient';
 import {invalidateListing} from './invalidateListing';
@@ -81,27 +81,27 @@ describe('uploadQueueReducer', () => {
     let s = stateWith([item()]);
     s = uploadQueueReducer(s, {type: 'start', id: '0-a.txt'});
     expect(s.items[0].status).toBe('uploading');
-    s = uploadQueueReducer(s, {
-      type: 'progress',
-      id: '0-a.txt',
-      loaded: 1,
-      total: 1
-    });
+    s = uploadQueueReducer(s, {type: 'progress', updates: {'0-a.txt': {loaded: 1, total: 1}}});
     expect(s.items[0].loaded).toBe(1);
     s = uploadQueueReducer(s, {type: 'succeed', id: '0-a.txt'});
     expect(s.items[0].status).toBe('done');
     expect(s.items[0].loaded).toBe(s.items[0].total);
   });
 
-  it('ignores progress for an item that is no longer uploading', () => {
-    const s = stateWith([item({status: 'cancelled', loaded: 0})]);
-    const next = uploadQueueReducer(s, {
+  it('returns the state it was given for progress that moves nothing, and keeps untouched items as they were', () => {
+    const still = item({id: '1-b.txt', status: 'uploading', loaded: 5, total: 10});
+    const s = stateWith([item({status: 'cancelled', loaded: 0}), still]);
+
+    // An item that is no longer uploading, an item already at these figures, and an unknown id.
+    const unmoved = uploadQueueReducer(s, {
       type: 'progress',
-      id: '0-a.txt',
-      loaded: 99,
-      total: 100
+      updates: {'0-a.txt': {loaded: 99, total: 100}, '1-b.txt': {loaded: 5, total: 10}, gone: {loaded: 1, total: 2}}
     });
-    expect(next.items[0].loaded).toBe(0);
+    expect(unmoved).toBe(s);
+
+    const moved = uploadQueueReducer(s, {type: 'progress', updates: {'1-b.txt': {loaded: 6, total: 10}}});
+    expect(moved.items[1]).toMatchObject({loaded: 6, total: 10});
+    expect(moved.items[0]).toBe(s.items[0]);
   });
 
   it('fail records the error; collision and cancelled set their status', () => {
@@ -231,6 +231,8 @@ describe('UploadQueueProvider concurrency gate (FR-001)', () => {
     expect(mockUpload).toHaveBeenCalledWith(
       expect.objectContaining({bucket: 'us', key: 'alice/f0.txt', overwrite: false})
     );
+    // Nothing was written, so there is nothing for the folder to show.
+    expect(mockInvalidate).not.toHaveBeenCalled();
 
     // Overwrite re-queues with overwrite:true and re-runs.
     mockUpload.mockResolvedValue({success: true, data: {key: 'alice/f0.txt'}});
@@ -418,5 +420,66 @@ describe('a presigned URL is minted PER FILE, when that file starts (FR-008 AC2)
     }
     await waitFor(() => expect(countBy(result.current.items, 'done')).toBe(5));
     expect(mints).toBe(5);
+  });
+});
+
+describe('UploadQueueProvider and the folder refresh', () => {
+  const ok = (name: string) => ({success: true as const, data: {key: `alice/${name}`}});
+
+  it('refreshes the folder as the first file finishes, and once more for the rest of a burst', async () => {
+    const resolvers: ((v: ReturnType<typeof ok>) => void)[] = [];
+    mockUpload.mockImplementation(() => new Promise((res) => resolvers.push(res)));
+    const {result} = render();
+    act(() => result.current.enqueue(files(3), DEST));
+    await waitFor(() => expect(resolvers).toHaveLength(3));
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+
+    await act(async () => resolvers[0](ok('f0.txt')));
+    // Before any timer has run: one upload appears as soon as it always did.
+    expect(mockInvalidate.mock.calls.map(([, bucket, prefix]) => [bucket, prefix])).toEqual([['us', 'alice/']]);
+
+    await act(async () => {
+      resolvers[1](ok('f1.txt'));
+      resolvers[2](ok('f2.txt'));
+    });
+    expect(mockInvalidate).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(UPLOAD_LISTING_REFRESH_MS));
+
+    expect(mockInvalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes a folder still waiting when the provider unmounts, once, and a failed upload refreshes nothing', async () => {
+    const resolvers: ((v: Awaited<ReturnType<typeof uploadFile>>) => void)[] = [];
+    mockUpload.mockImplementation(() => new Promise((res) => resolvers.push(res)));
+    const {result, unmount} = render();
+    act(() => result.current.enqueue(files(3), DEST));
+    await waitFor(() => expect(resolvers).toHaveLength(3));
+    await act(async () => {
+      resolvers[0](ok('f0.txt'));
+      resolvers[1](ok('f1.txt'));
+      resolvers[2]({success: false, error: {message: 'AccessDenied', code: 'AccessDenied'}});
+    });
+    await waitFor(() => expect(countBy(result.current.items, 'failed')).toBe(1));
+    expect(mockInvalidate).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    expect(mockInvalidate).toHaveBeenCalledTimes(2);
+    expect(mockInvalidate).toHaveBeenLastCalledWith(expect.anything(), 'us', 'alice/');
+  });
+});
+
+describe('the upload queue hooks outside a provider', () => {
+  it('each names itself in the error it throws', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => quiet.mockRestore());
+
+    expect(() => renderHook(() => useUploadActions())).toThrow(
+      'useUploadActions must be used within an UploadQueueProvider'
+    );
+    expect(() => renderHook(() => useUploadItems())).toThrow(
+      'useUploadItems must be used within an UploadQueueProvider'
+    );
   });
 });

@@ -5,8 +5,8 @@ import {renderWithProviders} from '../../test/renderWithProviders';
 import {CollisionPrompt} from './CollisionPrompt';
 import {DestinationPicker} from './DestinationPicker';
 import {UploadList} from './UploadList';
-import {useUploadQueue} from './uploadQueueContext';
-import type {UploadQueueContextValue} from './uploadQueueContext';
+import {useUploadActions, useUploadItems} from './uploadQueueContext';
+import type {UploadQueueActions} from './uploadQueueContext';
 import type {UploadItem} from './upload.types';
 import {listFiles} from './fileBrowser.service';
 import type {SelectableItem} from './selectionContext';
@@ -24,13 +24,13 @@ vi.mock('./fileBrowser.service', async (importOriginal) => ({
 }));
 
 /**
- * `useUploadQueue` STAYS mocked, and this is the one line of justification FR-008 asks for.
+ * The upload queue's hooks STAY mocked, and this is the one line of justification FR-008 asks for.
  * The four states below (uploading / done / failed / collision) are INPUTS to this render,
  * not outcomes to be driven: reaching them through a real provider means performing four
  * uploads, which is an upload test with an axe assertion bolted on — and that flow is
  * SPEC-154 FR-004's subject, tested there against the real provider.
  */
-vi.mock('./uploadQueueContext', () => ({useUploadQueue: vi.fn()}));
+vi.mock('./uploadQueueContext', () => ({useUploadActions: vi.fn(), useUploadItems: vi.fn()}));
 
 const noop = () => {};
 
@@ -58,10 +58,8 @@ function item(over: Partial<UploadItem> = {}): UploadItem {
 }
 
 function setQueue(items: UploadItem[]) {
-  vi.mocked(useUploadQueue).mockReturnValue({
-    items,
-    ...queueActions
-  } as UploadQueueContextValue);
+  vi.mocked(useUploadItems).mockReturnValue(items);
+  vi.mocked(useUploadActions).mockReturnValue(queueActions satisfies UploadQueueActions);
 }
 
 beforeEach(() => {

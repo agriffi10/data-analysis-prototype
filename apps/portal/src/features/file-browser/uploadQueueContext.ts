@@ -1,6 +1,7 @@
 import {createContext, useContext} from 'react';
 import type {UploadItem, UploadStatus} from './upload.types';
 import {TERMINAL_STATUSES} from './upload.types';
+import type {ProgressFigures} from './uploadCoalescing';
 
 // The upload-queue store. Like selectionContext, the pure reducer + context +
 // hook live in this non-component module so the reducer is unit-testable and
@@ -13,8 +14,7 @@ import {TERMINAL_STATUSES} from './upload.types';
  */
 export type UploadDestination = {bucket: string; prefix: string};
 
-export type UploadQueueContextValue = {
-  items: UploadItem[];
+export type UploadQueueActions = {
   /**
    * Enqueue files for upload into the given destination folder; oversize files
    * are added as a `failed` item with the limit message rather than entering
@@ -36,19 +36,42 @@ export type UploadQueueContextValue = {
   clearFinished: () => void;
 };
 
-/** The upload queue and its actions; provided by `UploadQueueProvider`. */
-export const UploadQueueContext = createContext<UploadQueueContextValue | null>(null);
+export type UploadQueueContextValue = UploadQueueActions & {items: UploadItem[]};
 
 /**
- * Consumes the upload queue. Throws outside a provider so a missing provider is
- * a loud development error, not a silent no-op.
+ * The queue's actions, provided by `UploadQueueProvider`. One object for the provider's life, so
+ * a component that only starts or steers uploads does not render when an item changes.
  */
-export function useUploadQueue(): UploadQueueContextValue {
-  const ctx = useContext(UploadQueueContext);
-  if (ctx === null) {
-    throw new Error('useUploadQueue must be used within an UploadQueueProvider');
+export const UploadActionsContext = createContext<UploadQueueActions | null>(null);
+
+/** The queue's items, provided by `UploadQueueProvider`. Changes with every progress report shown. */
+export const UploadItemsContext = createContext<UploadItem[] | null>(null);
+
+/**
+ * The upload queue's actions, without its items. Read this where nothing is drawn from the items:
+ * progress changes them many times a second, and a reader of the items renders each time.
+ * Throws outside a provider so a missing provider is a loud development error, not a silent no-op.
+ */
+export function useUploadActions(): UploadQueueActions {
+  const actions = useContext(UploadActionsContext);
+  if (actions === null) {
+    throw new Error('useUploadActions must be used within an UploadQueueProvider');
   }
-  return ctx;
+  return actions;
+}
+
+/** The upload queue's items. Throws outside a provider. */
+export function useUploadItems(): UploadItem[] {
+  const items = useContext(UploadItemsContext);
+  if (items === null) {
+    throw new Error('useUploadItems must be used within an UploadQueueProvider');
+  }
+  return items;
+}
+
+/** The upload queue's items and actions together, for a reader that draws the items and steers them. */
+export function useUploadQueue(): UploadQueueContextValue {
+  return {items: useUploadItems(), ...useUploadActions()};
 }
 
 /**
@@ -86,7 +109,7 @@ export type UploadQueueState = {
 export type UploadQueueAction =
   | {type: 'enqueue'; entries: NewUploadEntry[]}
   | {type: 'start'; id: string}
-  | {type: 'progress'; id: string; loaded: number; total: number}
+  | {type: 'progress'; updates: Record<string, ProgressFigures>}
   | {type: 'succeed'; id: string}
   | {type: 'fail'; id: string; error: string}
   | {type: 'collision'; id: string}
@@ -132,15 +155,25 @@ export function uploadQueueReducer(state: UploadQueueState, action: UploadQueueA
           error: undefined
         }))
       };
-    case 'progress':
-      return {
-        ...state,
-        // Ignore stray progress for an item that's no longer uploading (e.g. a
-        // late event after cancel) so a cancelled bar can't tick forward.
-        items: patch(state.items, action.id, (it) =>
-          it.status === 'uploading' ? {...it, loaded: action.loaded, total: action.total} : it
-        )
-      };
+    case 'progress': {
+      // Stray progress for an item that is no longer uploading (a late event after cancel) is
+      // ignored, so a cancelled bar cannot tick forward. When nothing moves the state is returned
+      // as it was given, so no row is handed a new item.
+      let moved = false;
+      const items = state.items.map((it) => {
+        const figures = action.updates[it.id];
+        if (
+          figures === undefined ||
+          it.status !== 'uploading' ||
+          (it.loaded === figures.loaded && it.total === figures.total)
+        ) {
+          return it;
+        }
+        moved = true;
+        return {...it, loaded: figures.loaded, total: figures.total};
+      });
+      return moved ? {...state, items} : state;
+    }
     case 'succeed':
       return {
         ...state,

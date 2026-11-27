@@ -1,6 +1,6 @@
 import {useEffect} from 'react';
 import {armLeaveGuard, isLeaveGuardDisarmed} from '../../lib/leaveGuard';
-import {useUploadQueue} from './uploadQueueContext';
+import {useUploadItems} from './uploadQueueContext';
 import {TERMINAL_STATUSES} from './upload.types';
 
 /**
@@ -19,7 +19,7 @@ import {TERMINAL_STATUSES} from './upload.types';
  * @returns Nothing visible.
  */
 export function UnloadGuard() {
-  const {items} = useUploadQueue();
+  const items = useUploadItems();
   const atRisk = items.some((item) => !TERMINAL_STATUSES.has(item.status));
 
   useEffect(() => {

@@ -1,7 +1,8 @@
+import {memo} from 'react';
 import {IconButton} from '../../components/IconButton';
 import {StatusPill, type StatusTone} from '../../components/StatusPill';
 import {CollisionPrompt} from './CollisionPrompt';
-import {useUploadQueue} from './uploadQueueContext';
+import {useUploadActions, useUploadItems} from './uploadQueueContext';
 import {uploadPercent} from './fileBrowser.service';
 import {formatSize} from './fileBrowser.format';
 import {leafName, fileExtension} from './fileBrowser.paths';
@@ -73,8 +74,10 @@ function WorkspaceTag({name}: {name: string}) {
   );
 }
 
-function UploadRow({item}: {item: UploadItem}) {
-  const {cancel, dismiss, resolveOverwrite, resolveRename} = useUploadQueue();
+// Memoised on its item: the queue keeps the identity of every item a change does not touch, so
+// a progress report redraws the one row it belongs to however long the list is.
+const UploadRow = memo(function UploadRow({item}: {item: UploadItem}) {
+  const {cancel, dismiss, resolveOverwrite, resolveRename} = useUploadActions();
   const name = leafName(item.key);
   const workspace = workspaceFromKey(item.key);
 
@@ -168,7 +171,7 @@ function UploadRow({item}: {item: UploadItem}) {
       </div>
     </li>
   );
-}
+});
 
 /**
  * The in-drawer uploads list (feedback 2026-06-30): sits under the upload field in
@@ -183,7 +186,8 @@ function UploadRow({item}: {item: UploadItem}) {
  * <UploadList />
  */
 export function UploadList() {
-  const {items, clearFinished} = useUploadQueue();
+  const items = useUploadItems();
+  const {clearFinished} = useUploadActions();
   if (items.length === 0) return null;
 
   const finishedCount = items.filter((i) => TERMINAL_STATUSES.has(i.status)).length;
