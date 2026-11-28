@@ -13,7 +13,7 @@
  *
  * @example
  * const reads = limitConcurrency(4);
- * const schemas = await Promise.all(databases.map((db) => reads(() => fetchSchema(db))));
+ * const answers = await Promise.all(spaces.map((space) => reads(() => readOne(space))));
  */
 export function limitConcurrency(max: number): <T>(task: () => Promise<T>) => Promise<T> {
   if (!Number.isInteger(max) || max < 1) throw new RangeError(`a limit must be a positive integer, not ${max}`);

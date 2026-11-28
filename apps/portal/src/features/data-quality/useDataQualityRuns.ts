@@ -14,9 +14,10 @@ import type {DataQualityRunSummary} from './dataQuality.types';
 /**
  * The one gate every space's index read passes.
  *
- * At module scope, not one per run of the query: **Refresh** starts a second run while the first
- * run's reads are still in flight, and those are not stopped, so a gate per run would allow twice
- * the limit. It holds nothing but the reads in flight and those waiting, and TanStack starts no
+ * At module scope, not one per run of the query: **Refresh** pressed while a list already on
+ * screen is being re-read starts a second run, and the first run's reads are not stopped, so a
+ * gate per run would allow twice the limit. (During the first load there is one run: with no data
+ * yet, TanStack joins the running read rather than starting another.) It holds nothing but the reads in flight and those waiting, and TanStack starts no
  * fetch while rendering on the server, so no request shares it.
  */
 const indexReads = limitConcurrency(DATA_QUALITY_INDEX_CONCURRENCY);

@@ -32,12 +32,12 @@ Twelve usable databases, or twelve spaces, every read held until the test answer
 |---|---|---|
 | Schema reads in flight on opening Query | 12 | 4 |
 | In flight just after two schema reads failed | 10 | 4 |
-| Schema reads on returning to Query at two minutes | 24 (every database) | 2 (`alice`, the expanded one) |
-| Schema reads in flight on returning at six minutes | 12 | 4 (24 reads, every database) |
+| Schema reads on returning to Query at two minutes | 12, every database (24 requests) | 1, `alice`, the expanded one (2 requests) |
+| Schema reads in flight on returning at six minutes | 12 | 4 (every database read, 24 requests) |
 | Index reads in flight on opening the data-quality list | 12 | 4 |
 | Index reads in flight across a re-read and **Refresh** | 24 | 4 |
 
-A schema read is a `getDatabase` then a `listTables`, so 24 reads is every database once. The DDL
+A schema read is two requests, a `getDatabase` then a `listTables`. The DDL
 case (`CREATE TABLE alice.fresh` two minutes after loading) passed before and after: one re-read, the
 new table offered, the catalog listener told.
 
@@ -53,6 +53,9 @@ The listeners stay after the re-read on purpose: the Explorer draws a table's he
   load starts no second run: with no data yet, TanStack joins the running fetch (measured: 12, not
   24). The second run the spec means needs a list on screen, so the case leaves the page, comes back
   after it went stale, and presses Refresh while that re-read runs.
+
+Help & guides: nothing to change; `helpContent.ts` says nothing about when autocomplete's
+suggestions or the data-quality list are read.
 
 ## Verification
 

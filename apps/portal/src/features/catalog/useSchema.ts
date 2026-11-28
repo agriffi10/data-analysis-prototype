@@ -122,8 +122,9 @@ export function onCatalogChange(listener: CatalogChangeListener): () => void {
  * Refreshes a database's cached schema after schema-changing DDL runs, and tells every
  * registered listener the same thing.
  *
- * The listeners are told once the re-read has landed, so the Data Explorer, which draws a table's
- * headers from this schema, never pairs the new rows with the old columns. That re-read takes its
+ * The listeners are told once the re-read has landed: while the Data Explorer draws a table, it
+ * observes this schema for the table's headers, so the invalidation waits for the re-read and the
+ * Explorer never pairs the new rows with the old columns. That re-read takes its
  * turn at the schema gate, so while Query's first load fills the gate the listeners wait behind it.
  *
  * @param client - The query client.

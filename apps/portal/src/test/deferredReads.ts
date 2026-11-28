@@ -32,8 +32,11 @@ export type DeferredReads = {
   maxInFlight: () => number;
 };
 
+/** The real `setTimeout`, captured before any test can install a fake clock. */
+const realSetTimeout = globalThis.setTimeout;
+
 /** A macrotask on the real clock, so every promise chain a settle woke has run. */
-const realMacrotask = () => new Promise<void>((done) => setTimeout(done, 0));
+const realMacrotask = () => new Promise<void>((done) => realSetTimeout(done, 0));
 
 /**
  * A test double for reads whose overlap is the subject: every read is a promise the test settles
@@ -55,7 +58,8 @@ const realMacrotask = () => new Promise<void>((done) => setTimeout(done, 0));
  * const reads = deferredReads();
  * mockGetIndex.mockImplementation((_bucket, space) => reads.start(space));
  * renderPage();
- * await waitFor(() => expect(reads.inFlight()).toHaveLength(4));
+ * await act(() => vi.advanceTimersByTimeAsync(0)); // never `waitFor`: each poll moves a fake clock
+ * expect(reads.inFlight()).toHaveLength(4);
  * reads.resolve('alice', ok([]));
  */
 export function deferredReads(register: FinishRegistrar = onTestFinished): DeferredReads {

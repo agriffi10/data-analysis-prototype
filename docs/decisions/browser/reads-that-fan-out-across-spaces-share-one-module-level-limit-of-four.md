@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Reads that fan out across spaces share one module-level limit of four (SPEC-274)"
-description: "A read the portal starts once per space goes through ONE `limitConcurrency` gate at module scope, four in flight, under half the account's Lambda concurrency of ten. **A gate per hook or per query run is not a limit**: Refresh starts a second run while the first's reads are still in flight, and a gate per run measured eight. Autocomplete's schema observers stay fresh for five minutes; the rail keeps thirty seconds."
+description: "A read the portal starts once per space goes through ONE `limitConcurrency` gate at module scope, four in flight, under half the account's Lambda concurrency of ten. **A gate per hook or per query run is not a limit**: Refresh during a re-read starts a second run while the first's reads are still in flight, and a gate per run measured eight. Autocomplete's schema observers stay fresh for five minutes; the rail keeps thirty seconds."
 ---
 
 Opening Query read every usable database's schema at the same moment, so autocomplete could offer
@@ -18,8 +18,10 @@ index reads share another in `useDataQualityRuns.ts`. Four, because one schema r
 in flight (it pages its tables serially), so four reads stay under half the account.
 
 **Why module scope, and why it is safe there.** The limit is on the account, so a gate per caller
-would let each caller start four, and a gate per query run would let a Refresh double it: TanStack
-abandons the first run's promises without stopping them, so both runs' reads are in flight at once.
+would let each caller start four, and a gate per query run would let a Refresh double it: pressed
+while a list on screen is being re-read, it starts a second run, and TanStack abandons the first
+run's promises without stopping them, so both runs' reads are in flight at once. (During the first
+load there is only one run, since TanStack joins a read that has no data yet.)
 The gate holds only the reads in flight and those waiting, and TanStack starts no fetch while
 rendering on the server, so no request shares it.
 
@@ -38,10 +40,6 @@ a DDL statement's `invalidateSchema`, and the listeners it tells, can wait behin
 - a higher limit to make a long list load faster: the limit is a share of an account others use;
 - a test that reads a fan-out's overlap off the code. Overlap is a property of runs: count it with
   `src/test/deferredReads.ts`, whose reads the test settles by hand.
-
-**Two trade-offs are the author's, and Andrew has not ruled on them:** with many spaces the last
-databases' tables reach autocomplete, and the last spaces' checks reach the list, a little later
-than the first; and a colleague's new table reaches the suggestions up to five minutes later.
 
 ## History
 

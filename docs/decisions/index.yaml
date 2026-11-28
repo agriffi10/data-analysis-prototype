@@ -504,7 +504,7 @@ areas:
         status: "stable"
         path: "docs/decisions/browser/react-router-in-the-catch-all-is-a-matcher-the-navigation-seam-feeds.md"
       - title: "Reads that fan out across spaces share one module-level limit of four (SPEC-274)"
-        fence: "A read the portal starts once per space goes through ONE `limitConcurrency` gate at module scope, four in flight, under half the account's Lambda concurrency of ten. **A gate per hook or per query run is not a limit**: Refresh starts a second run while the first's reads are still in flight, and a gate per run measured eight. Autocomplete's schema observers stay fresh for five minutes; the rail keeps thirty seconds."
+        fence: "A read the portal starts once per space goes through ONE `limitConcurrency` gate at module scope, four in flight, under half the account's Lambda concurrency of ten. **A gate per hook or per query run is not a limit**: Refresh during a re-read starts a second run while the first's reads are still in flight, and a gate per run measured eight. Autocomplete's schema observers stay fresh for five minutes; the rail keeps thirty seconds."
         status: "stable"
         path: "docs/decisions/browser/reads-that-fan-out-across-spaces-share-one-module-level-limit-of-four.md"
       - title: "Responsive (SPEC-095)"
