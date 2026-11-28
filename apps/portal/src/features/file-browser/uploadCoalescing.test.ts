@@ -22,6 +22,12 @@ describe('createProgressCoalescer', () => {
 
     expect(dispatch.mock.calls[1]).toEqual([{a: {loaded: 60, total: 100}, b: {loaded: 7, total: 50}}]);
     expect(dispatch).toHaveBeenCalledTimes(2);
+
+    // The window that dispatched opened the next, so a report just after it is held too.
+    progress.report('a', 61, 100);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(100);
+    expect(dispatch).toHaveBeenLastCalledWith({a: {loaded: 61, total: 100}});
   });
 
   it('drops a report repeating what was last dispatched, whether it led or was flushed', () => {
@@ -30,8 +36,11 @@ describe('createProgressCoalescer', () => {
     progress.report('a', 1, 100);
     progress.report('a', 5, 100);
     vi.advanceTimersByTime(100);
+    // Held in the window the flush opened, and the same as what that flush sent.
+    progress.report('a', 5, 100);
     vi.advanceTimersByTime(100);
     expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
 
     progress.report('a', 5, 100);
     vi.advanceTimersByTime(100);
@@ -62,12 +71,12 @@ describe('createProgressCoalescer', () => {
     progress.report('a', 2, 100);
 
     progress.stop();
-    vi.advanceTimersByTime(1_000);
-    expect(dispatch).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
 
     progress.report('a', 3, 100);
-    expect(dispatch).toHaveBeenLastCalledWith({a: {loaded: 3, total: 100}});
+    vi.advanceTimersByTime(1_000);
+    // The report held at the stop is never sent, even once the coalescer is used again.
+    expect(dispatch.mock.calls).toEqual([[{a: {loaded: 1, total: 100}}], [{a: {loaded: 3, total: 100}}]]);
   });
 });
 
@@ -84,13 +93,19 @@ describe('createRefreshCoalescer', () => {
     vi.advanceTimersByTime(2_000);
     expect(invalidate).toHaveBeenCalledTimes(2);
 
-    // The window that refreshed opened the next; nothing arrives in it, so it closes idle.
-    vi.advanceTimersByTime(2_000);
+    // The window that refreshed opened the next, so a request just after it waits for its end.
+    listing.refresh('us', 'alice/');
     expect(invalidate).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(2_000);
+    expect(invalidate).toHaveBeenCalledTimes(3);
+
+    // Nothing arrives in the window that opened, so it closes idle.
+    vi.advanceTimersByTime(2_000);
+    expect(invalidate).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
 
     listing.refresh('us', 'alice/');
-    expect(invalidate).toHaveBeenCalledTimes(3);
+    expect(invalidate).toHaveBeenCalledTimes(4);
   });
 
   it('keeps folders apart: a window open on one does not hold another back', () => {
@@ -111,7 +126,7 @@ describe('createRefreshCoalescer', () => {
     expect(invalidate.mock.calls.slice(3)).toEqual([['us', 'alice/docs/']]);
   });
 
-  it('on stop refreshes each folder still waiting once, leaves alone one that is not, and leaves no timer', () => {
+  it('on stop refreshes each folder still waiting once, leaves alone one that is not, leaves no timer, and works again', () => {
     const invalidate = vi.fn();
     const listing = createRefreshCoalescer(invalidate, 2_000);
     listing.refresh('us', 'waiting/');
@@ -125,5 +140,9 @@ describe('createRefreshCoalescer', () => {
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(10_000);
     expect(invalidate).toHaveBeenCalledTimes(1);
+
+    // Still usable: the folder that was waiting refreshes at once again.
+    listing.refresh('us', 'waiting/');
+    expect(invalidate).toHaveBeenCalledTimes(2);
   });
 });

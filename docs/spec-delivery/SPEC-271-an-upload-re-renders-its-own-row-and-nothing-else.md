@@ -46,6 +46,8 @@ same at 40 and at 100, because no listed row renders.
 | A failed upload refreshing its folder | 1 invalidation, expected none (the failure is the only upload) |
 | `progress.stop()` in the provider's cleanup | 1 timer left at unmount, expected 0 |
 | A finished upload refreshing twice, under StrictMode | 2 listing reads after the window, expected 1 |
+| A window that dispatched no longer opening the next (both coalescers) | 3 dispatches or refreshes where the window should have held one, expected 2 |
+| A held repeat dispatched at the flush | 3 dispatches, expected 2 |
 
 ### Deliberate deviations
 
