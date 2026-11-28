@@ -9,7 +9,7 @@ import type {QueryStatus} from '../catalog/catalog.types';
 import type {TabRun} from './useQueryRunsEngine';
 import type {UseQueryResultsResult} from '../catalog/useQueryResults';
 import type {UseResultsPageSizeResult} from './useResultsPageSize';
-import type {UseColumnWidthsResult} from '../catalog/useColumnWidths';
+import {useColumnWidths} from '../catalog/useColumnWidths';
 
 type Props = {
   /** The active tab's run, if it has one. */
@@ -35,7 +35,6 @@ type Props = {
   countingRows?: boolean;
   results: UseQueryResultsResult;
   pageSize: UseResultsPageSizeResult;
-  colWidths: UseColumnWidthsResult;
   /** show the tab-per-statement scope's result-tab strip. */
   showResultTabs: boolean;
   showError: boolean;
@@ -60,6 +59,11 @@ type Props = {
  * Everything below the editor pane: the status bar, the failure banner, and the
  * results region — the result-tab strip, the page-size control,
  * and either the grid or the empty state that explains why there is none.
+ *
+ * It holds the result's column widths, keyed by execution id: it stays mounted across paging,
+ * query-tab switches and result-tab switches while the table beneath it comes and goes, so a
+ * user's widths survive all three, and a column drag renders this region and the table and
+ * nothing above them.
  */
 export function QueryResultsRegion({
   run,
@@ -75,7 +79,6 @@ export function QueryResultsRegion({
   countingRows = false,
   results,
   pageSize,
-  colWidths,
   showResultTabs,
   showError,
   errorMessage,
@@ -90,6 +93,7 @@ export function QueryResultsRegion({
   onSaveResults,
   explore
 }: Props) {
+  const colWidths = useColumnWidths(displayExecutionId, results.columns.length);
   return (
     <>
       {editorExecutionId !== null && (

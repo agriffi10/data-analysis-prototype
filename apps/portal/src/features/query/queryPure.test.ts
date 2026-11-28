@@ -32,11 +32,13 @@ import {
   QUERY_EDITOR_SPLIT_STORAGE_PREFIX,
   QUERY_RESULTS_PAGE_SIZE_STORAGE_PREFIX,
   QUERY_TABS_MAX,
-  QUERY_TABS_STORAGE_PREFIX
+  QUERY_TABS_STORAGE_PREFIX,
+  TAB_PERSIST_DELAY_MS
 } from './query.constants';
 import {createSqlCompletionProvider, scopeAt} from './sqlCompletions';
 import {ATHENA_RESERVED_KEYWORDS} from '../../lib/sql';
 import type {DatabaseSchema} from '../catalog/catalog.types';
+import {StrictMode} from 'react';
 import {act, renderHook} from '@testing-library/react';
 import {clampEditorHeight, clampFraction, splitBounds, useEditorSplit} from './useEditorSplit';
 import {useQueryTabs} from './useQueryTabs';
@@ -1180,6 +1182,113 @@ describe('useQueryTabs', () => {
       // Left neighbor (Query 1) becomes active.
       expect(result.current.activeTabId).toBe(q1);
     });
+  });
+});
+
+describe('useQueryTabs — what it stores, and when', () => {
+  const KEY = `${QUERY_TABS_STORAGE_PREFIX}alice`;
+  const stored = () => JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as QueryTabsState | null;
+  // jsdom's Storage queues a zero-delay task for its storage event on every write that changes a
+  // value, and the fake clock places one queued from inside a timer callback a millisecond out. So
+  // a timer count first runs the next millisecond, far short of the writer's delay, and then counts
+  // only the writer's.
+  const pendingTimers = () => {
+    vi.advanceTimersByTime(1);
+    return vi.getTimerCount();
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('stores the state it mounts with before any timer runs', () => {
+    const {result} = renderHook(() => useQueryTabs('alice'));
+
+    expect(stored()?.tabs.map((t) => t.id)).toEqual([result.current.activeTabId]);
+    expect(pendingTimers()).toBe(0);
+  });
+
+  it('writes twenty changes once, a delay after the first, and keeps its actions the same functions', () => {
+    const {result} = renderHook(() => useQueryTabs('alice'));
+    const actions = result.current;
+    const writes = vi.spyOn(Storage.prototype, 'setItem');
+    const tabWrites = () => writes.mock.calls.filter(([key]) => key === KEY).length;
+
+    for (let i = 1; i <= 20; i += 1) act(() => result.current.setActiveSql(`SELECT ${i}`));
+    const beforeTheDelay = tabWrites();
+    act(() => vi.advanceTimersByTime(TAB_PERSIST_DELAY_MS));
+
+    expect(beforeTheDelay).toBe(0);
+    expect(tabWrites()).toBe(1);
+    expect(stored()?.tabs[0].sql).toBe('SELECT 20');
+    expect(pendingTimers()).toBe(0);
+    expect(result.current.openTab).toBe(actions.openTab);
+    expect(result.current.setActiveSql).toBe(actions.setActiveSql);
+  });
+
+  it('writes the last text on unmount, and nothing for an action that lands after it', () => {
+    const {result, unmount} = renderHook(() => useQueryTabs('alice'));
+    const {activeTabId, openTab} = result.current;
+    act(() => result.current.setActiveSql('SELECT typed last'));
+
+    unmount();
+    const opened = openTab({label: 'late'});
+
+    expect(opened).not.toBeNull();
+    expect(pendingTimers()).toBe(0);
+    const remounted = renderHook(() => useQueryTabs('alice')).result.current;
+    expect(remounted.activeTabId).toBe(activeTabId);
+    expect(remounted.activeTab.sql).toBe('SELECT typed last');
+    expect(remounted.tabs.map((t) => t.label)).not.toContain('late');
+  });
+
+  it("under StrictMode's doubled effects, keeps the last text across an unmount and leaves no timer", () => {
+    const {result, unmount} = renderHook(() => useQueryTabs('alice'), {wrapper: StrictMode});
+    act(() => result.current.setActiveSql('SELECT strict'));
+
+    unmount();
+
+    expect(stored()?.tabs[0].sql).toBe('SELECT strict');
+    expect(pendingTimers()).toBe(0);
+  });
+
+  it('writes what it holds on pagehide', () => {
+    const {result} = renderHook(() => useQueryTabs('alice'));
+    act(() => result.current.setActiveSql('SELECT before pagehide'));
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(stored()?.tabs[0].sql).toBe('SELECT before pagehide');
+    expect(pendingTimers()).toBe(0);
+  });
+
+  it('swallows a storage that throws on write, and keeps the tabs in memory', () => {
+    const {result} = renderHook(() => useQueryTabs('alice'));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    act(() => result.current.setActiveSql('SELECT unstorable'));
+
+    expect(() => act(() => vi.advanceTimersByTime(TAB_PERSIST_DELAY_MS))).not.toThrow();
+
+    expect(result.current.activeTab.sql).toBe('SELECT unstorable');
+    expect(stored()?.tabs[0].sql).not.toBe('SELECT unstorable');
+  });
+
+  it('writes a change under the user it was made as, when the user changes inside the delay', () => {
+    const {result, rerender} = renderHook(({username}) => useQueryTabs(username), {
+      initialProps: {username: 'alice'}
+    });
+    act(() => result.current.setActiveSql('SELECT as alice'));
+
+    rerender({username: 'bob'});
+
+    expect(stored()?.tabs[0].sql).toBe('SELECT as alice');
   });
 });
 

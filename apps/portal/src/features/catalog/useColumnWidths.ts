@@ -23,8 +23,9 @@ function defaults(columnCount: number): number[] {
  * names. In-memory only — a reload or leaving the route clears it.
  *
  * Must be called ABOVE the QueryResultsTable mount boundary (the table
- * unmounts when the active tab has no results yet): call it in
- * QueryWorkspace and pass the outputs down.
+ * unmounts when the active tab has no results yet), and no higher than it
+ * needs to be: every width change renders the caller. The Query workspace
+ * calls it in QueryResultsRegion.
  */
 export function useColumnWidths(executionId: string | null, columnCount: number): UseColumnWidthsResult {
   // execution id -> px per data column. Entries are tiny, so never pruned.

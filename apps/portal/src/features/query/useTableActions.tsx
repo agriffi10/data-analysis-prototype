@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef} from 'react';
+import {useCallback, useLayoutEffect, useMemo, useRef} from 'react';
 import {useNavigate} from '../../lib/navigation';
 import {getTableDdl} from '../catalog/athena.service';
 import {parseS3Url} from '../../lib/s3Url';
@@ -35,6 +35,48 @@ type Params = {
 };
 
 /**
+ * The space a database belongs to, or null when it is not one this user can reach.
+ *
+ * `connections` carries both halves the deep link needs: the id `?space=` takes ('personal' for
+ * the personal space, the space name for a shared one) and the kind that says which bucket the
+ * space lives in.
+ *
+ * @param connections - The spaces this user can reach.
+ * @param database - The rail node's database.
+ * @returns The space's id and bucket, or null.
+ */
+function spaceFor(connections: Connection[], database: string): {id: string; bucket: string} | null {
+  const connection = connections.find((c) => c.database === database);
+  if (!connection) return null;
+  const buckets = spaceBuckets();
+  const bucket = connection.kind === 'personal' ? buckets.user : buckets.shared;
+  return bucket ? {id: connection.id, bucket} : null;
+}
+
+/**
+ * The in-space S3 key (folder) backing a table, or null when it has no LOCATION, which is a view,
+ * or that LOCATION is not inside the space being browsed.
+ *
+ * The rule is the browsed database rather than the signed-in user, which is the same test for the
+ * personal space and a working one for a shared space, whose data sits under the space's own name
+ * in a different bucket. BOTH halves are checked and neither implies the other: a user can write
+ * CREATE EXTERNAL TABLE ... LOCATION pointing at any bucket, so a link built from the prefix alone
+ * would open THIS space's bucket at a path that is not the table's data.
+ *
+ * @param connections - The spaces this user can reach.
+ * @param database - The rail node's database.
+ * @param table - The table whose folder is wanted.
+ * @returns The folder's key, ending in `/`, or null.
+ */
+function tablePrefix(connections: Connection[], database: string, table: GlueTableSummary): string | null {
+  const parsed = parseS3Url(table.location);
+  const space = spaceFor(connections, database);
+  if (!parsed || !space) return null;
+  const key = parsed.key.endsWith('/') ? parsed.key : `${parsed.key}/`;
+  return parsed.bucket === space.bucket && key.startsWith(`${database}/`) ? key : null;
+}
+
+/**
  * The per-table rail actions — View source files, View DDL, View data,
  * Refresh, Share, Drop — plus the mobile nav-rail registration that has to be
  * fed the same handlers.
@@ -42,6 +84,11 @@ type Params = {
  * each action takes the database from the rail node the table
  * was invoked from (a table under `db_a` acts on `db_a.<table>`); there is no
  * active-database selection to source it from.
+ *
+ * The object returned keeps its identity until `connections` changes, so the memoised rail is not
+ * rendered by a keystroke. Its handlers run on a click and call the latest ones through a ref.
+ * `canViewSourceFiles` is different: the rail calls it while rendering, so it is a function of
+ * `connections` alone, never a delegate through a ref an effect has yet to update.
  */
 export function useTableActions({
   username,
@@ -59,45 +106,13 @@ export function useTableActions({
 }: Params): TableActions {
   const navigate = useNavigate();
 
-  // The space a database belongs to, or null when it is not one this user can reach.
-  // `connections` is already this hook's input and carries both halves the deep link needs:
-  // the id `?space=` takes ('personal' for the personal space, the space name for a shared
-  // one) and the kind that says which bucket the space lives in.
-  const spaceFor = (database: string): {id: string; bucket: string} | null => {
-    const connection = connections.find((c) => c.database === database);
-    if (!connection) return null;
-    const buckets = spaceBuckets();
-    const bucket = connection.kind === 'personal' ? buckets.user : buckets.shared;
-    return bucket ? {id: connection.id, bucket} : null;
-  };
-
-  // The in-space S3 key (folder) backing a table, or null when it has no LOCATION — a view
-  // — or that LOCATION is not inside the space being browsed.
-  //
-  // This used to require the key to start with the USERNAME, which is why the action was
-  // dead for every shared-space table: their data sits under the space's own name in a
-  // different bucket. The rule is now the browsed database rather than the signed-in user,
-  // which is the same test for the personal space and a working one for a shared space.
-  //
-  // BOTH halves are checked and neither implies the other. A user can write
-  // CREATE EXTERNAL TABLE ... LOCATION pointing at any bucket, so a link built from the
-  // prefix alone would open THIS space's bucket at a path that is not the table's data.
-  const tablePrefix = (database: string, table: GlueTableSummary): string | null => {
-    const parsed = parseS3Url(table.location);
-    const space = spaceFor(database);
-    if (!parsed || !space) return null;
-    const key = parsed.key.endsWith('/') ? parsed.key : `${parsed.key}/`;
-    return parsed.bucket === space.bucket && key.startsWith(`${database}/`) ? key : null;
-  };
-
-  const actions: TableActions = {
-    canViewSourceFiles: (database: string, table: GlueTableSummary) => tablePrefix(database, table) !== null,
+  const actions: Omit<TableActions, 'canViewSourceFiles'> = {
     // Deep-link the file browser to the table's data folder. `space` is REQUIRED, not
     // decoration: an absent one resolves to the personal space, whose root refuses a shared
     // prefix, so a shared table's link would open the user's own files at their root.
     onViewSourceFiles: (database: string, table: GlueTableSummary) => {
-      const key = tablePrefix(database, table);
-      const space = spaceFor(database);
+      const key = tablePrefix(connections, database, table);
+      const space = spaceFor(connections, database);
       if (!key || !space) return;
       navigate(`/files?space=${encodeURIComponent(space.id)}&prefix=${encodeURIComponent(key)}`);
     },
@@ -170,18 +185,23 @@ export function useTableActions({
     onDropTable: (database: string, table: GlueTableSummary) => onDropTable({database, table})
   };
 
-  // Below `tablet` the inline rail is gone, so the same tree is
-  // fed into the mobile AppNavDrawer's contextual slot. The registered node must
-  // keep a stable identity (useProvideNavRail registers it in an effect), so the
-  // drawer's copy delegates through a ref to the current handlers rather than
-  // closing over the per-render `actions` object.
+  const canViewSourceFiles = useCallback(
+    (database: string, table: GlueTableSummary) => tablePrefix(connections, database, table) !== null,
+    [connections]
+  );
+
+  // One object for both rails. The drawer registers its node in an effect and the inline rail is
+  // memoised, so neither may be handed the per-render `actions`; the handlers delegate through a
+  // ref to the current ones instead.
+  // Updated in a layout effect so a click landing between a commit and its passive effects still
+  // reaches the handlers that commit rendered.
   const actionsRef = useRef(actions);
-  useEffect(() => {
+  useLayoutEffect(() => {
     actionsRef.current = actions;
   });
   const railActions = useMemo<TableActions>(
     () => ({
-      canViewSourceFiles: (database, table) => actionsRef.current.canViewSourceFiles(database, table),
+      canViewSourceFiles,
       onViewSourceFiles: (database, table) => actionsRef.current.onViewSourceFiles(database, table),
       onViewDdl: (database, table) => actionsRef.current.onViewDdl(database, table),
       onViewData: (database, table) => actionsRef.current.onViewData(database, table),
@@ -190,8 +210,10 @@ export function useTableActions({
       onShareTable: (database, table) => actionsRef.current.onShareTable(database, table),
       onDropTable: (database, table) => actionsRef.current.onDropTable(database, table)
     }),
-    []
+    [canViewSourceFiles]
   );
+  // Below `tablet` the inline rail is gone, so the same tree is fed into the mobile
+  // AppNavDrawer's contextual slot.
   const navRail = useMemo(
     () =>
       isMobile ? (
@@ -207,5 +229,5 @@ export function useTableActions({
   );
   useProvideNavRail(navRail);
 
-  return actions;
+  return railActions;
 }

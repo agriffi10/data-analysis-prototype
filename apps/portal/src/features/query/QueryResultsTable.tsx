@@ -1,3 +1,4 @@
+import {memo} from 'react';
 import {ErrorBanner} from '../../components/ErrorBanner';
 import {Pager} from '../../components/Pager';
 import {ColumnResizeHandle} from '../catalog/ColumnResizeHandle';
@@ -22,7 +23,7 @@ type QueryResultsTableProps = {
   isLoading: boolean; // first page in flight
   /** The results could not be read. Shown in place of the empty state, which would claim the query returned nothing. */
   loadError?: unknown;
-  // Controlled column widths (px per data column), owned by the parent's
+  // Controlled column widths (px per data column), owned by QueryResultsRegion's
   // useColumnWidths so they survive paging AND tab switches; handlers clamp/reset.
   widths: number[];
   onResize: (index: number, px: number) => void;
@@ -30,6 +31,49 @@ type QueryResultsTableProps = {
   onPrev: () => void;
   onNext: () => void;
 };
+
+/**
+ * The page's rows, memoised on the rows and the first row's number. A page can hold a thousand
+ * rows, and neither prop changes on a keystroke, a divider move or a column drag, so none of those
+ * re-walks them; the widths reach the cells through the table's `<colgroup>`, not through here.
+ *
+ * Array-index keys are intentional: result rows and cells are plain strings with no stable
+ * identity, columns can share a name (`SELECT a, a`), and the rows are replaced whole on every page
+ * and query with no per-cell focus or local state to keep.
+ */
+const QueryResultRows = memo(function QueryResultRows({
+  rows,
+  rangeStart
+}: {
+  rows: (string | null)[][];
+  /** 1-based row number of the first row. */
+  rangeStart: number;
+}) {
+  return (
+    <tbody>
+      {rows.map((row, rowIndex) => (
+        <tr
+          key={rowIndex}
+          className="group h-12 font-mono text-sm hover:bg-surface-2">
+          {/* Absolute row number across pages, not the in-page index. Sticky-left so it stays
+              pinned while scrolling the X axis; its own bg tracks the row hover so it never goes
+              transparent. */}
+          <td className="sticky left-0 z-10 truncate border-b border-border-2 bg-surface px-3 text-text-3 group-last:border-0 group-hover:bg-surface-2">
+            {rangeStart + rowIndex}
+          </td>
+          {row.map((cell, cellIndex) => (
+            <td
+              key={cellIndex}
+              className="truncate border-b border-border-2 px-3 group-last:border-0"
+              title={cell ?? ''}>
+              {cell}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  );
+});
 
 /**
  * Results table reusing the file-table visual
@@ -135,33 +179,10 @@ export function QueryResultsTable({
                   ))}
                 </tr>
               </thead>
-              {/* Array-index keys are intentional here: result
-                  rows/cells are plain strings with no stable identity, columns can
-                  share a name (e.g. SELECT a, a), and the table is FULLY replaced on
-                  every page/query with no per-cell focus or local state to preserve —
-                  so index keys can't reuse a node across logically-different content. */}
-              <tbody>
-                {rows.map((row, rowIndex) => (
-                  <tr
-                    key={rowIndex}
-                    className="group h-12 font-mono text-sm hover:bg-surface-2">
-                    {/* Absolute row number across pages, not the in-page index.
-                        Sticky-left so it stays pinned while scrolling the X axis;
-                        its own bg tracks the row hover so it never goes transparent. */}
-                    <td className="sticky left-0 z-10 truncate border-b border-border-2 bg-surface px-3 text-text-3 group-last:border-0 group-hover:bg-surface-2">
-                      {rangeStart + rowIndex}
-                    </td>
-                    {row.map((cell, cellIndex) => (
-                      <td
-                        key={cellIndex}
-                        className="truncate border-b border-border-2 px-3 group-last:border-0"
-                        title={cell ?? ''}>
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
+              <QueryResultRows
+                rows={rows}
+                rangeStart={rangeStart}
+              />
             </table>
           </div>
 

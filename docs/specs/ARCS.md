@@ -3787,13 +3787,15 @@ uploads refreshes its folder at most once every two seconds. The web tier stays 
 signed-in pass this arc owes, and the one #1050 left owed, are one row in `docs/testing/owed.md`,
 added with the arc's opening change and extended by each spec as it closes.
 
-**Three smaller trade-offs are the author's, not Andrew's.** Each is named in its spec, each is
-reversible in a line, and Andrew has not ruled on any: a result's column widths reset when the
-window crosses below `tablet` and back (SPEC-272); text typed in the last 300 ms before the browser
-is killed without a `pagehide` is not restored (SPEC-272, SPEC-273); and two in SPEC-274: with many
-spaces the last databases' tables reach autocomplete, and the last spaces' checks reach the list, a
-little later than the first; and a colleague's new table reaches autocomplete's suggestions up to
-five minutes later, the rail being unchanged.
+**Smaller trade-offs, none ruled on by Andrew.** Each is named in its spec: a result's column
+widths reset when the window crosses below `tablet` and back (SPEC-272); text typed in the last
+300 ms before the browser is killed without a `pagehide` is not restored (SPEC-272, SPEC-273); and
+two in SPEC-274: with many spaces the last databases' tables reach autocomplete, and the last
+spaces' checks reach the list, a little later than the first; and a colleague's new table reaches
+autocomplete's suggestions up to five minutes later, the rail being unchanged. Those are the
+authors' and each is reversible in a line. One more was found while building SPEC-272 (FR-002): a
+divider drag still in progress when the window crosses below `tablet` is dropped, and undoing it
+would reverse the divider's rule that a release after the tree is gone stores nothing.
 
 **What the arc does not do.** It adds no dependency and no React Compiler. It does not move the
 upload queue or the query runs out of the signed-in shell. `features/help/helpContent.ts`, which

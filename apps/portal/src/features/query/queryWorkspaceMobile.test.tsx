@@ -294,6 +294,21 @@ describe('QueryWorkspace responsive (SPEC-100)', () => {
     expect(screen.queryByRole('button', {name: 'Prev'})).not.toBeInTheDocument();
   });
 
+  // The shell memoises the surface's state, so a start failure arriving after the tap's own render
+  // must still reach the view: a stale value would leave it waiting, Run disabled, with no error.
+  it('says the query failed when the start is refused after the view has drawn', async () => {
+    mockListSaved.mockResolvedValue(savedListing('Revenue'));
+    let refuse: (value: Awaited<ReturnType<typeof mockRunQuery>>) => void = () => undefined;
+    mockRunQuery.mockReturnValueOnce(new Promise((resolve) => (refuse = resolve)));
+    const {user} = renderMobileWorkspace();
+    await user.click(await screen.findByRole('button', {name: 'Run saved query Revenue'}));
+    expect(await screen.findByRole('heading', {name: 'Revenue'})).toBeInTheDocument();
+
+    await act(async () => refuse(fail('Rate exceeded', 'ThrottlingException')));
+
+    expect(await screen.findByText('Query failed.')).toBeInTheDocument();
+  });
+
   // The workspace remounts on every return to the Query route while its runs live on at the shell.
   // Toggled here under one provider, as the route does under the real one.
   it('keeps its own run across leaving the page, and a new run never wears the old one’s results', async () => {
