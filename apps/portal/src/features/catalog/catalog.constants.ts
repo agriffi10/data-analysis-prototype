@@ -55,3 +55,26 @@ export const MIN_COLUMN_WIDTH = 72;
 export const MAX_COLUMN_WIDTH = 1200; // px
 /** How far one Arrow key press resizes a focused column, in px. */
 export const COLUMN_RESIZE_STEP_PX = 16;
+
+/**
+ * How many schema reads run at once, across every caller: the rail, autocomplete, the refresh
+ * link and the Data Explorer's source picker.
+ *
+ * Each read is a Lambda invocation behind the API, and the account's Lambda concurrency is ten,
+ * shared with everything else the user and their colleagues are doing. One schema read has one
+ * request in flight, since it asks for the database and then pages its tables one call after the
+ * last, so four reads stay under half the account however many databases a user can reach.
+ */
+export const SCHEMA_READ_CONCURRENCY = 4;
+
+/**
+ * How long autocomplete's copy of a database's schema is fresh, in ms.
+ *
+ * Longer than the app's thirty seconds because autocomplete reads every usable database, so a
+ * return to Query after thirty seconds would otherwise re-read them all. The rail keeps the app
+ * default, so the tables a user sees are as current as before, and a DDL statement still
+ * invalidates the schema for both. What a colleague's new table costs is a suggestion list up to
+ * five minutes behind the rail. Equal to the client's `gcTime`, so a return inside it is served
+ * from the cache.
+ */
+export const COMPLETION_SCHEMA_STALE_MS = 5 * 60_000;

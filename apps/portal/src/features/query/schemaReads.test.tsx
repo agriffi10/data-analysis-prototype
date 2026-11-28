@@ -1,4 +1,4 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {act, screen, within} from '@testing-library/react';
 import {authenticated} from '../../test/authFixtures';
 import {deferredReads, type DeferredReads} from '../../test/deferredReads';
@@ -142,7 +142,10 @@ describe('QueryWorkspace — schema reads', () => {
 
   /** Rests until the connections list has arrived and every database's schema has been asked for. */
   async function opened() {
-    await until(() => screen.queryByRole('button', {name: 'Expand team-11'}) !== null, 'the rail listing every database');
+    await until(
+      () => screen.queryByRole('button', {name: 'Expand team-11'}) !== null,
+      'the rail listing every database'
+    );
     await rest();
   }
 
@@ -172,10 +175,6 @@ describe('QueryWorkspace — schema reads', () => {
   const renderLeavable = () =>
     renderWithProviders(remountableWorkspace(), {auth: authenticated('alice'), queryClient: createQueryClient()});
 
-  // TEMPORARY: the baseline readout, removed once the numbers are recorded.
-  const report = (what: string, figures: Record<string, unknown>) =>
-    console.log(`SCHEMA_READS ${what} ${JSON.stringify(figures)}`);
-
   it('opens with twelve databases four schema reads at a time, and offers every table', async () => {
     renderWorkspace(undefined, {strictMode: true});
     await opened();
@@ -183,11 +182,12 @@ describe('QueryWorkspace — schema reads', () => {
 
     await answerAll();
 
-    report('open', {atOpen, max: reads.maxInFlight(), started: reads.started().length});
     expect(atOpen).toBe(4);
     expect(reads.maxInFlight()).toBe(4);
     // One read of the database and one of its tables each: the rail's node joins autocomplete's read.
-    expect(reads.started().toSorted()).toEqual(DATABASES.flatMap((db) => [`database ${db}`, `tables ${db}`]).toSorted());
+    expect(reads.started().toSorted()).toEqual(
+      DATABASES.flatMap((db) => [`database ${db}`, `tables ${db}`]).toSorted()
+    );
     expect(offered()).toEqual(everyTable);
   });
 
@@ -204,7 +204,6 @@ describe('QueryWorkspace — schema reads', () => {
       await rest(1_000);
       await answerAll();
 
-      report('failure', {afterTwoFailed, max: reads.maxInFlight(), started: reads.started()});
       expect(afterTwoFailed).toBe(4);
       expect(reads.maxInFlight()).toBe(4);
       expect(reads.started().filter((label) => label === 'database team-01')).toHaveLength(1);
@@ -227,7 +226,6 @@ describe('QueryWorkspace — schema reads', () => {
       await rest();
       await answerAll();
 
-      report('return at two minutes', {reread: reads.started().slice(loaded)});
       expect(reads.started().slice(loaded)).toEqual(['database alice', 'tables alice']);
       expect(offered()).toEqual(everyTable);
     });
@@ -251,12 +249,6 @@ describe('QueryWorkspace — schema reads', () => {
       const atReturn = reads.inFlight().length;
       await answerAll();
 
-      report('return at six minutes', {
-        offeredOnReturn: offeredOnReturn.length,
-        atReturn,
-        max: reads.maxInFlight(),
-        reread: reads.started().length - loaded
-      });
       expect(offeredOnReturn).toEqual(everyTable);
       expect(atReturn).toBe(4);
       expect(reads.maxInFlight()).toBe(4);
@@ -271,7 +263,7 @@ describe('QueryWorkspace — schema reads', () => {
       seedSingle('CREATE TABLE alice.fresh (id int)');
       // The Data Explorer's place in this: a listener told when a database's catalog changes.
       const told = vi.fn();
-      const stopListening = onCatalogChange(told);
+      onTestFinished(onCatalogChange(told));
       const {user} = renderWorkspace(undefined, {queryClient: createQueryClient()});
       await opened();
       await answerAll();
@@ -284,9 +276,7 @@ describe('QueryWorkspace — schema reads', () => {
       await until(() => reads.inFlight().length > 0, 'the re-read the statement causes');
       const reread = reads.started().slice(loaded);
       await answerAll((database) => (database === 'alice' ? ['orders', 'fresh'] : ['orders']));
-      stopListening();
 
-      report('ddl', {reread});
       expect(reread).toEqual(['database alice']);
       expect(offered()).toContain('alice.fresh');
       expect(told).toHaveBeenCalledWith(expect.anything(), 'alice', undefined);

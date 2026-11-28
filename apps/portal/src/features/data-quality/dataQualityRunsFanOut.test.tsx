@@ -76,6 +76,7 @@ describe('DataQualityPage — the list’s fan-out across spaces', () => {
       for (const space of reads.inFlight()) reads.resolve(space, answerOf(space));
       await rest();
     }
+    await until(() => screen.queryByText('Loading data quality checks…') === null, 'the list settling');
   }
 
   /** The page behind a toggle, standing in for leaving it and coming back. */
@@ -100,10 +101,6 @@ describe('DataQualityPage — the list’s fan-out across spaces', () => {
   const listed = () =>
     screen.getAllByRole('link', {name: /\/sales\//}).map((link) => /(\S+)\/sales\//.exec(link.textContent ?? '')?.[1]);
 
-  // TEMPORARY: the baseline readout, removed once the numbers are recorded.
-  const report = (what: string, figures: Record<string, unknown>) =>
-    console.log(`INDEX_READS ${what} ${JSON.stringify(figures)}`);
-
   it('reads twelve spaces four at a time and lists every space’s checks, newest first', async () => {
     renderPage();
     await until(() => reads.inFlight().length > 0, 'the first index read');
@@ -111,7 +108,6 @@ describe('DataQualityPage — the list’s fan-out across spaces', () => {
 
     await answerAll();
 
-    report('open', {atOpen, max: reads.maxInFlight(), started: reads.started().length});
     expect(atOpen).toBe(4);
     expect(reads.maxInFlight()).toBe(4);
     expect(reads.started()).toEqual(SPACES);
@@ -138,7 +134,6 @@ describe('DataQualityPage — the list’s fan-out across spaces', () => {
 
     await answerAll(() => unavailable);
 
-    report('all failed', {max: reads.maxInFlight(), started: reads.started().length});
     expect(reads.maxInFlight()).toBe(4);
     expect(reads.started()).toEqual(SPACES);
     expect(within(screen.getByRole('alert')).getByRole('button', {name: /try again/i})).toBeInTheDocument();
@@ -166,7 +161,6 @@ describe('DataQualityPage — the list’s fan-out across spaces', () => {
       const afterRefresh = reads.inFlight().length;
       await answerAll();
 
-      report('refresh', {afterRefresh, max: reads.maxInFlight(), reread: reads.started().length - loaded});
       expect(afterRefresh).toBe(4);
       expect(reads.maxInFlight()).toBe(4);
       // Both runs read every space: the re-read Refresh replaced is not cancelled, only kept in line.

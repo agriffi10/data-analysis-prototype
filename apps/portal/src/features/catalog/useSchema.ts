@@ -3,6 +3,8 @@ import {getDatabase, listTables} from './glue.service';
 import {unwrap} from '../../lib/serviceResult';
 import {catalogKeys} from './catalogKeys';
 import {NO_KEY} from '../../lib/queryKeys';
+import {limitConcurrency} from '../../lib/limitConcurrency';
+import {COMPLETION_SCHEMA_STALE_MS, SCHEMA_READ_CONCURRENCY} from './catalog.constants';
 import type {GlueTableSummary} from './catalog.types';
 import type {DatabaseSchema} from './catalog.types';
 
@@ -11,10 +13,33 @@ export type SchemaData = {
   tables: GlueTableSummary[];
 };
 
-async function fetchSchema(db: string): Promise<SchemaData> {
-  const database = unwrap(await getDatabase(db));
-  const tables = unwrap(await listTables(db));
-  return {database, tables};
+/**
+ * The one gate every schema read passes, whichever hook asked for it.
+ *
+ * At module scope because the limit is on the account, not on a caller: a gate per hook would let
+ * the rail, autocomplete and the source picker each start four. It holds nothing but the reads in
+ * flight and those waiting, and TanStack starts no fetch while rendering on the server, so no
+ * request shares it.
+ */
+const schemaReads = limitConcurrency(SCHEMA_READ_CONCURRENCY);
+
+/**
+ * Reads a database and its tables, once a place is free.
+ *
+ * A read waiting for its place is not cancelled when its query is, so a refetch that replaces it
+ * (a DDL statement's invalidation, say) still waits behind it, and so does whatever awaits that
+ * refetch.
+ *
+ * @param db - The database to read.
+ * @returns The database and every table in it.
+ * @throws Error (with `.code`) when either read fails.
+ */
+function fetchSchema(db: string): Promise<SchemaData> {
+  return schemaReads(async () => {
+    const database = unwrap(await getDatabase(db));
+    const tables = unwrap(await listTables(db));
+    return {database, tables};
+  });
 }
 
 /**
@@ -31,17 +56,21 @@ export function useSchema(databaseName: string | null) {
 }
 
 /**
- * Loads the schemas of every accessible database at once so the
+ * Loads the schemas of every accessible database, a few at a time, so the
  * editor's autocomplete can offer fully-qualified table names across all of
  * them. Shares the per-database query keys with {@link useSchema}, so a schema
  * already loaded by an expanded rail node is reused (and vice versa), and DDL
  * invalidation refreshes both. Databases that fail to load are omitted.
+ *
+ * Its observers stay fresh for `COMPLETION_SCHEMA_STALE_MS` rather than the app's
+ * thirty seconds, so a return to Query re-reads only what the rail shows.
  */
 export function useAllSchemas(databaseNames: string[]): DatabaseSchema[] {
   const results = useQueries({
     queries: databaseNames.map((db) => ({
       queryKey: catalogKeys.schema(db),
-      queryFn: () => fetchSchema(db)
+      queryFn: () => fetchSchema(db),
+      staleTime: COMPLETION_SCHEMA_STALE_MS
     }))
   });
   return databaseNames
