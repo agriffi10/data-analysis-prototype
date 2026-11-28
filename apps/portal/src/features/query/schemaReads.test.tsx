@@ -171,6 +171,13 @@ describe('QueryWorkspace — schema reads', () => {
 
   const everyTable = DATABASES.map((database) => `${database}.orders`);
 
+  /**
+   * Rests until autocomplete has been given what the last answers carried. A read that has settled
+   * reaches the editor a few macrotasks later, and later still on a loaded machine.
+   */
+  const untilOffered = (check: (names: (string | null)[]) => boolean, what: string) =>
+    until(() => check(offered()), what);
+
   /** The workspace behind the toggle that stands in for leaving Query and coming back. */
   const renderLeavable = () =>
     renderWithProviders(remountableWorkspace(), {auth: authenticated('alice'), queryClient: createQueryClient()});
@@ -188,6 +195,7 @@ describe('QueryWorkspace — schema reads', () => {
     expect(reads.started().toSorted()).toEqual(
       DATABASES.flatMap((db) => [`database ${db}`, `tables ${db}`]).toSorted()
     );
+    await untilOffered((names) => names.length === everyTable.length, 'every table offered');
     expect(offered()).toEqual(everyTable);
   });
 
@@ -208,6 +216,7 @@ describe('QueryWorkspace — schema reads', () => {
       expect(reads.maxInFlight()).toBe(4);
       expect(reads.started().filter((label) => label === 'database team-01')).toHaveLength(1);
       expect(reads.started().filter((label) => label === 'database team-02')).toHaveLength(2);
+      await untilOffered((names) => names.length === everyTable.length - 1, 'every table but one offered');
       expect(offered()).toEqual(everyTable.filter((name) => name !== 'team-01.orders'));
     });
   });
@@ -278,6 +287,7 @@ describe('QueryWorkspace — schema reads', () => {
       await answerAll((database) => (database === 'alice' ? ['orders', 'fresh'] : ['orders']));
 
       expect(reread).toEqual(['database alice']);
+      await untilOffered((names) => names.includes('alice.fresh'), 'the new table offered');
       expect(offered()).toContain('alice.fresh');
       expect(told).toHaveBeenCalledWith(expect.anything(), 'alice', undefined);
     });
