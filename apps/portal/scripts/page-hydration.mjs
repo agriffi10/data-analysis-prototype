@@ -281,7 +281,7 @@ const BOOT = `${WORKSPACE}src/PortalBoot.tsx`;
  * smaller than every feature: several fit inside it whole, which is why the features and folders
  * allowed here are named below and fail at any size.
  */
-export const FRAME_BUDGET_BYTES = 275_000;
+export const FRAME_BUDGET_BYTES = 180_000;
 
 /**
  * The least they are expected to carry. A budget only fires for something larger than its headroom,
@@ -289,7 +289,7 @@ export const FRAME_BUDGET_BYTES = 275_000;
  * Falling under this has two causes and the finding names both: the frame really shrank (lower both
  * numbers), or code moved out of the two groups this reads into another one every page loads.
  */
-export const FRAME_FLOOR_BYTES = 197_000;
+export const FRAME_FLOOR_BYTES = 129_000;
 
 /**
  * The packages the shell needs: server state, the focus trap its dialogs and drawers use, and the
@@ -339,6 +339,27 @@ export const FRAME_FEATURES = [
   'table-builder'
 ];
 
+/**
+ * The modules the boot and the frame may load lazily besides the frame itself: each one is loaded
+ * on a reader's action, so it is not part of what every page loads and is not counted. Today the
+ * help guides, which the header's panel loads the first time it opens.
+ *
+ * The build cannot tell a load on a press from one fired as the shell mounts, so naming a module
+ * here trusts that it is loaded on demand. For the guides the help feature's tests hold it: the
+ * header loads nothing as it renders, and only the panel may reach the loader.
+ * An entry the frame does not load lazily is a finding, so the list cannot keep a name the build
+ * no longer needs.
+ */
+export const FRAME_ON_DEMAND = ['src/features/help/helpContent.ts'];
+
+/**
+ * The most a loader chunk's own part may be and still be skipped as the bundler's glue. A loader
+ * stub is a few hundred bytes of generated code naming the chunks it fetches; a kilobyte leaves it
+ * room to name a few more, and anything larger is code the analysis could not attribute, which is
+ * refused like any other part that is neither the portal's nor a package's.
+ */
+export const LOADER_GLUE_MAX_BYTES = 1_024;
+
 /** The own modules every route's hydration may load lazily: the boot, and the page for an address no route serves. */
 const EVERY_ROUTE_LOADS = [BOOT, `${WORKSPACE}src/routes/NotFoundPage.tsx`];
 
@@ -370,7 +391,11 @@ function frameOrigin(source) {
  * AND BY THEIR LAZY EDGES, which is what closes the set. Two groups are read because two modules
  * are known to load them. A third group on every page can only come from a lazy load nobody named,
  * so every lazy load in what is read must be a named one: inside the boot's and the frame's files
- * only the frame itself, and from every route's hydration only the boot and the not-found page.
+ * only the frame itself and what `FRAME_ON_DEMAND` names, and from every route's hydration only
+ * the boot and the not-found page. A raw `import()` brings a loader chunk of its own into the
+ * frame, holding no module and one part whose source is the chunk itself; one that loads only
+ * what `FRAME_ON_DEMAND` names, with that part no larger than `LOADER_GLUE_MAX_BYTES`, is the
+ * bundler's glue and is neither counted nor refused.
  * Anything else is a finding at any size, and it names the module, not the group.
  *
  * Hydration's packages are named too (`HYDRATION_PACKAGES`): a package a page imports through
@@ -412,6 +437,7 @@ export function frameFindings(records) {
   const where = new Map();
   const report = (finding, route) => where.set(finding, (where.get(finding) ?? new Set()).add(route));
   const short = (file) => file.split('/').pop();
+  const onDemand = new Set(FRAME_ON_DEMAND.map((path) => `${WORKSPACE}${path}`));
   const moduleOf = (ident) => paths.get(ident) ?? ident.replace(/ \[.*$/, '');
 
   // What every route hydrates: its lazy loads of the portal's own code, and its packages.
@@ -461,12 +487,22 @@ export function frameFindings(records) {
     }
     const coverage = new Map();
     const parts = new Map();
+    const glue = new Set();
+    const demanded = new Set();
     for (const record of records) {
       if (record.route !== route || !files.has(record.filename)) continue;
       if (record.type === 'output') {
         coverage.set(record.filename, record.coverage);
-        for (const loader of (record.async_loaders ?? []).map(moduleOf)) {
+        const loaders = (record.async_loaders ?? []).map(moduleOf);
+        if (record.modules?.length === 0 && loaders.length > 0 && loaders.every((loader) => onDemand.has(loader))) {
+          glue.add(record.filename);
+        }
+        for (const loader of loaders) {
           if (loader === FRAME) continue;
+          if (onDemand.has(loader)) {
+            demanded.add(loader);
+            continue;
+          }
           report(
             `every page lazily loads ${display(loader)} from the boot or the frame, where only src/AppFrame.tsx may be: that is a group of its own on every page, and nothing measures it`,
             route
@@ -476,6 +512,13 @@ export function frameFindings(records) {
       if (record.type === 'part') {
         parts.set(`${record.filename}\u0000${record.source_path}\u0000${record.size}`, record);
       }
+    }
+    for (const loader of onDemand) {
+      if (demanded.has(loader)) continue;
+      report(
+        `FRAME_ON_DEMAND names ${display(loader)}, which the boot and the frame do not load lazily: an entry nothing needs allows a lazy load nobody is making`,
+        route
+      );
     }
     for (const file of files) {
       const sizes = [...parts.values()].filter((part) => part.filename === file).map((part) => part.size);
@@ -491,6 +534,9 @@ export function frameFindings(records) {
 
     const folders = new Map();
     for (const part of parts.values()) {
+      if (glue.has(part.filename) && part.source_path === part.filename && part.size <= LOADER_GLUE_MAX_BYTES) {
+        continue;
+      }
       const origin = frameOrigin(part.source_path);
       if (!origin.own) {
         if (!FRAME_PACKAGES.some((name) => origin.name === `the package ${name}`)) {

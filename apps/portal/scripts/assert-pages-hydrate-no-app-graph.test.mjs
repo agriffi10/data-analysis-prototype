@@ -27,11 +27,11 @@ const ident = (path, kind = '(ecmascript)') => `${path} [app-client] ${kind}`;
 const lazy = (path) => ident(path, '(ecmascript, next/dynamic entry)');
 const chunk = (name) => `[client-fs]/_next/static/chunks/${name}`;
 
-/** What the frame's one file holds unless a case says otherwise: 210,000 bytes of the portal's own source, and a package. */
+/** What the frame's one file holds unless a case says otherwise: 140,000 bytes of the portal's own source, and a package. */
 const FRAME_PARTS = [
-  [src('src/components/Header.tsx'), 120_000],
-  [src('src/lib/apiClient.ts'), 60_000],
-  [src('src/features/help/helpContent.ts'), 30_000],
+  [src('src/components/Header.tsx'), 80_000],
+  [src('src/lib/apiClient.ts'), 40_000],
+  [src('src/features/help/HelpPanel.tsx'), 20_000],
   ['[project]/node_modules/@tanstack/query-core/build/modern/query.js', 900_000]
 ];
 
@@ -40,7 +40,16 @@ const BOOT_PARTS = [
   [src('src/PortalBoot.tsx'), 1_000],
   [src('src/lib/runtimeConfig.ts'), 9_000]
 ];
-const FRAME_BYTES = 220_000;
+const FRAME_BYTES = 150_000;
+
+/** The help guides, which the frame loads lazily on a reader's action (`FRAME_ON_DEMAND`). */
+const GUIDES = src('src/features/help/helpContent.ts');
+
+/**
+ * The loader chunk a raw `import()` of the guides brings into the frame, as the build emits it:
+ * no module, the one lazy load, and one part whose source is the chunk itself.
+ */
+const GUIDES_LOADER = {parts: [[chunk('guides-loader.js'), 258]], loaders: [ident(GUIDES)]};
 
 /**
  * The records of what every page loads on one route: the boot's lazy group and the frame's, and
@@ -49,8 +58,9 @@ const FRAME_BYTES = 220_000;
  * @param {object} [change] - Edits: `route` names the route, `boot` replaces the boot's files
  *   (`false` leaves its group out), `trigger` and `triggerPath` replace the module that loads the
  *   frame, and `files` replaces the frame's files (`null` leaves its group out). A file takes
- *   `parts` as `[source, size]` pairs, a `coverage`, `loaders` for what it loads lazily, and
- *   `output: false` to leave its output record out.
+ *   `parts` as `[source, size]` pairs, a `coverage`, `loaders` for what it loads lazily, `modules`
+ *   for what its output record lists, and `output: false` to leave that record out. `guides: false`
+ *   leaves out the guides' loader chunk, which every frame carries otherwise.
  * @returns {object[]} The records.
  */
 function frame({
@@ -58,8 +68,10 @@ function frame({
   boot = {'boot-lazy.js': {parts: BOOT_PARTS, loaders: [ident(src('src/AppFrame.tsx'))]}},
   trigger = ident(src('src/AppFrame.tsx')),
   triggerPath = src('src/AppFrame.tsx'),
-  files = {'frame.js': {}}
+  files: given = {'frame.js': {}},
+  guides = true
 } = {}) {
+  const files = given && guides ? {...given, 'guides-loader.js': GUIDES_LOADER} : given;
   const named = (name) => (name.startsWith('[') ? name : chunk(name));
   const records = [
     {type: 'module', ident: lazy(src('src/PortalBoot.tsx')), path: src('src/PortalBoot.tsx')},
@@ -85,7 +97,7 @@ function frame({
           type: 'output',
           route,
           filename: named(name),
-          modules: [],
+          modules: file.modules ?? [],
           async_loaders: file.loaders ?? [],
           coverage: file.coverage ?? 'exact'
         });
@@ -309,7 +321,7 @@ describe('the page gate’s frame check', () => {
   const withParts = (...parts) => ({files: {'frame.js': {parts: [...FRAME_PARTS, ...parts]}}});
   const explorer = [src('src/features/data-explorer/DataExplorerWorkspace.tsx'), 140_000];
   const over =
-    "every page loads 360000 bytes of the portal's own source before its view, over the budget of 275000: the largest are features/data-explorer 140000, components 120000, lib 69000, features/help 30000";
+    "every page loads 290000 bytes of the portal's own source before its view, over the budget of 180000: the largest are features/data-explorer 140000, components 80000, lib 49000, features/help 20000";
 
   it('passes what every page loads today, and counts neither a package, nor what only the server is sent, nor a part twice', () => {
     expect(framed()).toEqual({findings: [], bytes: FRAME_BYTES});
@@ -327,7 +339,7 @@ describe('the page gate’s frame check', () => {
       boot: {'boot-lazy.js': {parts: [...BOOT_PARTS, explorer]}},
       files: {'frame.js': {}}
     };
-    expect(framed(moved)).toEqual({findings: [`${over} (on /files)`], bytes: 360_000});
+    expect(framed(moved)).toEqual({findings: [`${over} (on /files)`], bytes: 290_000});
     expect(
       framed({
         boot: {'boot-lazy.js': {parts: [...BOOT_PARTS, [src('src/features/shared-spaces/memberStatus.ts'), 10]]}}
@@ -336,18 +348,18 @@ describe('the page gate’s frame check', () => {
   });
 
   it('names what is over the budget by its largest folders, and what has fallen under the floor, to the byte', () => {
-    expect(framed(withParts(explorer))).toEqual({findings: [`${over} (on /files)`], bytes: 360_000});
+    expect(framed(withParts(explorer))).toEqual({findings: [`${over} (on /files)`], bytes: 290_000});
     // A boot file with none of the portal's own source, so the frame's one part is the whole measure.
     const bare = {'boot-lazy.js': {parts: [['[project]/node_modules/next/dist/client/app-dir/link.js', 1]]}};
     const sized = (bytes) =>
       framed({boot: bare, files: {'frame.js': {parts: [[src('src/components/Header.tsx'), bytes]]}}});
-    expect(sized(275_000).findings).toEqual([]);
-    expect(sized(275_001).findings).toEqual([
-      "every page loads 275001 bytes of the portal's own source before its view, over the budget of 275000: the largest are components 275001 (on /files)"
+    expect(sized(180_000).findings).toEqual([]);
+    expect(sized(180_001).findings).toEqual([
+      "every page loads 180001 bytes of the portal's own source before its view, over the budget of 180000: the largest are components 180001 (on /files)"
     ]);
-    expect(sized(197_000).findings).toEqual([]);
-    expect(sized(196_999).findings).toEqual([
-      "every page loads 196999 bytes of the portal's own source before its view, under the 197000 the budget of 275000 expects: either it shrank, and FRAME_BUDGET_BYTES and FRAME_FLOOR_BYTES are lowered to fit, or code moved into a group this does not read (on /files)"
+    expect(sized(129_000).findings).toEqual([]);
+    expect(sized(128_999).findings).toEqual([
+      "every page loads 128999 bytes of the portal's own source before its view, under the 129000 the budget of 180000 expects: either it shrank, and FRAME_BUDGET_BYTES and FRAME_FLOOR_BYTES are lowered to fit, or code moved into a group this does not read (on /files)"
     ]);
   });
 
@@ -406,7 +418,8 @@ describe('the page gate’s frame check', () => {
     expect(
       framed({
         boot: {'[output]/server/boot.js': {}},
-        files: {'[output]/apps/portal/.next/server/chunks/ssr/frame.js': {}}
+        files: {'[output]/apps/portal/.next/server/chunks/ssr/frame.js': {}},
+        guides: false
       }).findings
     ).toEqual(none);
     expect(frameFindings(analysis({frame: false})).findings).toEqual([
@@ -427,6 +440,54 @@ describe('the page gate’s frame check', () => {
       'every page lazily loads src/routes/DataQualityPage.tsx from the boot or the frame, where only src/AppFrame.tsx may be: that is a group of its own on every page, and nothing measures it (on /files)';
     expect(framed({boot: inBoot}).findings).toEqual([named]);
     expect(framed({files: {'frame.js': {loaders: [page]}}}).findings).toEqual([named]);
+  });
+
+  it('passes a lazy load of what FRAME_ON_DEMAND names and its loader chunk, and counts neither', () => {
+    // The default frame carries the guides' loader chunk; from the frame's own file it is a lazy load like any other.
+    expect(framed()).toEqual({findings: [], bytes: FRAME_BYTES});
+    expect(framed({files: {'frame.js': {loaders: [ident(GUIDES)]}}, guides: false})).toEqual({
+      findings: [],
+      bytes: FRAME_BYTES
+    });
+    // Only the chunk's own glue goes uncounted: source merged into it is measured like any other.
+    const merged = {
+      loaders: [ident(GUIDES)],
+      parts: [
+        [chunk('merged-loader.js'), 258],
+        [src('src/components/Big.tsx'), 1_000]
+      ]
+    };
+    expect(framed({files: {'frame.js': {}, 'merged-loader.js': merged}, guides: false})).toEqual({
+      findings: [],
+      bytes: FRAME_BYTES + 1_000
+    });
+  });
+
+  it('names a FRAME_ON_DEMAND entry the frame does not load, and a loader chunk that loads anything else', () => {
+    expect(framed({guides: false}).findings).toEqual([
+      'FRAME_ON_DEMAND names src/features/help/helpContent.ts, which the boot and the frame do not load lazily: an entry nothing needs allows a lazy load nobody is making (on /files)'
+    ]);
+    const page = ident(src('src/routes/DataQualityPage.tsx'));
+    const mixed = {parts: [[chunk('mixed-loader.js'), 258]], loaders: [ident(GUIDES), page]};
+    expect(framed({files: {'frame.js': {}, 'mixed-loader.js': mixed}}).findings).toEqual([
+      'every page lazily loads src/routes/DataQualityPage.tsx from the boot or the frame, where only src/AppFrame.tsx may be: that is a group of its own on every page, and nothing measures it (on /files)',
+      "every page loads [client-fs]/_next/static/chunks/mixed-loader.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"
+    ]);
+    // Glue is small: a self-named part over the cap is code nobody attributed, and refused.
+    const sized = (bytes) => ({parts: [[chunk('sized-loader.js'), bytes]], loaders: [ident(GUIDES)]});
+    expect(framed({files: {'frame.js': {}, 'sized-loader.js': sized(1_024)}, guides: false}).findings).toEqual([]);
+    expect(framed({files: {'frame.js': {}, 'sized-loader.js': sized(1_025)}, guides: false}).findings).toEqual([
+      "every page loads [client-fs]/_next/static/chunks/sized-loader.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"
+    ]);
+    // A file that loads nothing is not glue either.
+    expect(framed({files: {'frame.js': {}, 'stray.js': {parts: [[chunk('stray.js'), 258]]}}}).findings).toEqual([
+      "every page loads [client-fs]/_next/static/chunks/stray.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"
+    ]);
+    // A file whose output lists a module is not glue, whatever it loads: its self-named part is refused.
+    const holding = {parts: [[chunk('holding.js'), 258]], loaders: [ident(GUIDES)], modules: [ident(GUIDES)]};
+    expect(framed({files: {'frame.js': {}, 'holding.js': holding}}).findings).toEqual([
+      "every page loads [client-fs]/_next/static/chunks/holding.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"
+    ]);
   });
 
   it('names an own module every route’s hydration loads lazily, and passes the boot, the not-found page and a route’s own view', () => {

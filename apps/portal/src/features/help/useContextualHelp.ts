@@ -1,7 +1,7 @@
-import {useCallback, useMemo, useState} from 'react';
+import {useCallback, useState} from 'react';
 import {useLocation} from '../../lib/navigation';
-import {HELP_SURFACES} from './helpSurfaces';
-import {useVisibleHelpSections} from './visibleSections';
+import {resolveHelpSurface} from './helpSurfaces';
+import {useHelpIdVisible} from './visibleSections';
 import type {HelpSectionId} from './help.types';
 
 export type UseContextualHelpResult = {
@@ -16,8 +16,10 @@ export type UseContextualHelpResult = {
  * Which help section belongs to the route the user is on, and whether its panel is up.
  *
  * A route the user cannot reach resolves to `null` without anything declaring it: its
- * section has already been filtered out of `visibleHelpSections`, so the control falls back
- * to `/help` rather than offering a panel for a feature the user does not have.
+ * section is one the flags hide, so the control falls back to `/help` rather than offering a
+ * panel for a feature the user does not have. It is answered from the hidden ids alone, never
+ * from the guides, because the header asks it on every page and the guides load only with the
+ * panel.
  *
  * @returns The resolved section, the open flag, and the two setters the control drives.
  *
@@ -26,15 +28,11 @@ export type UseContextualHelpResult = {
  */
 export function useContextualHelp(): UseContextualHelpResult {
   const {pathname} = useLocation();
-  const sections = useVisibleHelpSections();
+  const isVisible = useHelpIdVisible();
   const [open, setOpen] = useState(false);
   const [openedAt, setOpenedAt] = useState(pathname);
 
-  const sectionId = useMemo(() => {
-    const surface = HELP_SURFACES.find((candidate) => candidate.path === pathname);
-    if (!surface) return null;
-    return sections.some((section) => section.id === surface.sectionId) ? surface.sectionId : null;
-  }, [pathname, sections]);
+  const sectionId = resolveHelpSurface(pathname, isVisible);
 
   // Closed on the pathname CHANGING, not on first paint. Two failures otherwise, both of
   // which pass a mount-only test: leave a route and come back and the panel is still up, and

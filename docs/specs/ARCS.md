@@ -3798,4 +3798,7 @@ five minutes later, the rail being unchanged.
 **What the arc does not do.** It adds no dependency and no React Compiler. It does not move the
 upload queue or the query runs out of the signed-in shell. `features/help/helpContent.ts`, which
 every page loads so the header can decide whether a route has help, is the same review's finding
-and is not a render-scope one: it changes what the frame check measures, so it lands on its own.
+and is not a render-scope one: it changes what the frame check measures, so it lands on its own. It
+landed on 2026-11-28 with no spec: the header answers from the help registry and the flags, and
+the panel loads the guides when it opens. The frame's figures before and after, with their commits,
+are in the History of `docs/decisions/gates-and-tests/` → *The frame every page loads*.

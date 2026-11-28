@@ -4,7 +4,7 @@ import {HELP_SECTIONS} from './helpContent';
 import {visibleHelpSections} from './visibleSections';
 import type {HelpSection} from './help.types';
 
-const ALL_ON = visibleHelpSections(() => true);
+const ALL_ON = visibleHelpSections(HELP_SECTIONS, () => true);
 
 describe('resolveHelpHash', () => {
   it('resolves a section hash to that section, with no guide', () => {
@@ -48,7 +48,7 @@ describe('resolveHelpHash', () => {
     // The panel and the page both hand this function FLAG-FILTERED sections, so a hidden
     // guide is simply absent and its anchor takes the unrecognised-hash path — rather than
     // naming a card that was never rendered.
-    const withoutDataQuality = visibleHelpSections((key) => key !== 'dataQuality');
+    const withoutDataQuality = visibleHelpSections(HELP_SECTIONS, (key) => key !== 'dataQuality');
     expect(resolveHelpHash('#check-data-quality', withoutDataQuality)).toEqual({
       sectionId: withoutDataQuality[0].id,
       guideId: null

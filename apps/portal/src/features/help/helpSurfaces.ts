@@ -20,7 +20,7 @@ export type HelpSurface = {
  * — falls back to navigation until someone adds it deliberately.
  *
  * Nothing here mentions a feature flag. A route the user cannot reach has no panel because
- * its section is filtered out of `visibleHelpSections`, not because a row says so.
+ * its section is one the flags hide, not because a row says so.
  */
 export const HELP_SURFACES: readonly HelpSurface[] = [
   {path: '/files', sectionId: 'files'},
@@ -39,3 +39,23 @@ export const HELP_SURFACES: readonly HelpSurface[] = [
   {path: '/explore', sectionId: 'data-explorer'},
   {path: '/notifications', sectionId: 'notifications'}
 ];
+
+/**
+ * The section whose panel the header control opens on `pathname`, or `null` when it should stay
+ * the link to `/help`.
+ *
+ * Answered from this registry and an id predicate alone, so the header asks it on every page
+ * without loading a single guide. A row whose section the flags hide resolves to `null`: that is
+ * the derivation that gates a page's help, and the predicate is the only thing that knows a flag.
+ *
+ * @param pathname - The whole pathname of the current route.
+ * @param isVisible - Whether a section id survives the flags (`useHelpIdVisible`).
+ * @returns The section to open, or `null`.
+ *
+ * @example
+ * const sectionId = resolveHelpSurface('/files', isVisible);
+ */
+export function resolveHelpSurface(pathname: string, isVisible: (id: string) => boolean): HelpSectionId | null {
+  const surface = HELP_SURFACES.find((candidate) => candidate.path === pathname);
+  return surface && isVisible(surface.sectionId) ? surface.sectionId : null;
+}

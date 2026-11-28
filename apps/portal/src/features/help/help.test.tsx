@@ -732,7 +732,7 @@ describe('the archive switch in Help', () => {
     sections.find((section) => section.id === 'files')?.guides.map((g) => g.id);
 
   it('drops the archive guide and keeps the Files section that holds it', () => {
-    const off = filesGuides(visibleHelpSections((key) => key !== 'archive'));
+    const off = filesGuides(visibleHelpSections(HELP_SECTIONS, (key) => key !== 'archive'));
 
     expect(off).toBeDefined();
     expect(off).not.toContain('archive-files');
@@ -741,7 +741,7 @@ describe('the archive switch in Help', () => {
   });
 
   it('shows the archive guide with every flag on', () => {
-    expect(filesGuides(visibleHelpSections(() => true))).toContain('archive-files');
+    expect(filesGuides(visibleHelpSections(HELP_SECTIONS, () => true))).toContain('archive-files');
   });
 });
 
@@ -753,7 +753,7 @@ describe('what a switch removes, Help leaves out of the guides it does not hide'
   };
 
   it('keeps the theme guide with every switch off, since the Theme control is on every page', () => {
-    const guides = visibleHelpSections(() => false).flatMap((s) => s.guides.map((g) => g.id));
+    const guides = visibleHelpSections(HELP_SECTIONS, () => false).flatMap((s) => s.guides.map((g) => g.id));
 
     expect(guides).toContain('choose-a-theme');
   });

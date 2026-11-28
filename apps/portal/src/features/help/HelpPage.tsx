@@ -28,7 +28,7 @@ export function HelpPage() {
 
   // A disabled feature's guides are neither listed nor reachable by anchor, and the panel
   // reads the same filtered set — so the two cannot disagree about what is visible.
-  const sections = useVisibleHelpSections();
+  const sections = useVisibleHelpSections(HELP_SECTIONS);
 
   const {sectionId: activeId, guideId} = resolveHelpHash(hash, sections.length ? sections : HELP_SECTIONS);
   const section = sections.find((s) => s.id === activeId) ?? sections[0] ?? HELP_SECTIONS[0];
