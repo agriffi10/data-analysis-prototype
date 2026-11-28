@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Help is read where the work is, and a gated page's help is gated by derivation (SPEC-207)"
-description: "The header help control opens a panel over the current route through `HELP_SURFACES`, which holds no flags; the panel reads flag-filtered sections and is not addressable."
+description: "The header help control opens a panel over the current route through `HELP_SURFACES`, which holds no flags; the panel reads flag-filtered sections and is not addressable. The header answers from `HELP_SURFACES` and the ids the flags hide, never from the guides, which the panel loads when it first opens: reading the guides in the header puts them on every page."
 ---
 
 The guides were good and in the wrong place: reading one meant leaving the page, and whatever was
@@ -10,6 +10,19 @@ route** — the shared `Drawer`, so Escape-by-depth, the focus trap, focus resto
 full-height sheet all come for free — and the route beneath stays mounted. One `HELP_SURFACES`
 registry maps a route path to a section id, and that is **all** it maps: no flag information, held
 by a test that sweeps its import list.
+
+**The header knows whether a route has help without the guides.** It is on every page, and reading
+every guide to answer one question put 83 KB of them in what every page loads (measured, and the
+gate's entry is `docs/decisions/gates-and-tests/` → *The frame every page loads*). A row's section is
+visible exactly when the flags do not hide its id, because every row names a section the guides
+have, which a test asserts; so `resolveHelpSurface` answers from the registry and `hiddenHelpIds`,
+and a test derives the same answer from the guides under every combination of flags. The guides
+arrive when the panel first opens (`loadHelpSections`, a lazy `import()` behind TanStack Query): the
+panel is headed `Help` and says it is loading until they do, and if the chunk cannot be fetched it
+says so with a `Try again`. That button is why the load is not `next/dynamic`: that is `React.lazy`
+underneath, which keeps a rejected load, while Turbopack's chunk loader retries a failed chunk once
+and then forgets it, so a second `import()` fetches it again. `/help` still imports the guides: its
+view is already loaded only on that route.
 
 **No control was added.** The one already in the bar is repointed, so the mobile header's width
 budget is untouched, which is what lets a sibling spec spend that budget instead. The guard is
@@ -54,6 +67,12 @@ each card in an anchor `div` rather than changing that component. The scroll eff
 jsdom has no layout, so no test can catch a reordering.
 
 ## History
+
+### 2026-11-28
+
+- **Changed:** the header resolves a route's section from `HELP_SURFACES` and the hidden ids instead
+  of the filtered guides, and the panel loads the guides when it first opens, with a loading and a
+  failure state. Derivation still gates a page's help; nothing was declared a second time.
 
 ### 2026-08-28
 

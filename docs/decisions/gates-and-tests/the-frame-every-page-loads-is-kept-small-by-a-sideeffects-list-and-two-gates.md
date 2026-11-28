@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "The frame every page loads is kept small by a `sideEffects` list, and two gates hold the list and the frame (2026-11-27)"
-description: "**`apps/portal/package.json` declares `sideEffects`, and that list is why a feature's page stays out of what every page loads**: the shell imports one hook through a feature's barrel, and without the list Turbopack keeps nearly every module the barrel re-exports. The list is a claim about every module, so one that acts as it is imported and is not named is dropped from a production build while Vitest, which shakes no tree, stays green. `src/lib/sideEffects.guard.test.ts` is a tripwire for the plain shapes of that, not a proof: it does not see code nested inside a declaration. **Naming a module is necessary and not sufficient**: one re-exported through an unnamed barrel is still dropped. `npm run check:pages` holds the boot's lazy group and the frame's together, and **closes that set over its lazy loads**, because each time it only named the groups to read, the next one was missed: a package, a folder or a feature the shell is not known to use fails at any size, any lazy load there but the frame fails, the portal's own source has a budget and a floor, and what it cannot measure is a failure. Do NOT raise the budget to admit a feature's page, and do NOT answer the floor by lowering both numbers before checking that code did not simply move."
+description: "**`apps/portal/package.json` declares `sideEffects`, and that list is why a feature's page stays out of what every page loads**: the shell imports one hook through a feature's barrel, and without the list Turbopack keeps nearly every module the barrel re-exports. The list is a claim about every module, so one that acts as it is imported and is not named is dropped from a production build while Vitest, which shakes no tree, stays green. `src/lib/sideEffects.guard.test.ts` is a tripwire for the plain shapes of that, not a proof: it does not see code nested inside a declaration. **Naming a module is necessary and not sufficient**: one re-exported through an unnamed barrel is still dropped. `npm run check:pages` holds the boot's lazy group and the frame's together, and **closes that set over its lazy loads**, because each time it only named the groups to read, the next one was missed: a package, a folder or a feature the shell is not known to use fails at any size, any lazy load there but the frame and what `FRAME_ON_DEMAND` names fails, the portal's own source has a budget and a floor, and what it cannot measure is a failure. Do NOT raise the budget to admit a feature's page, and do NOT answer the floor by lowering both numbers before checking that code did not simply move."
 ---
 
 **What was wrong.** The boot (`src/PortalBoot.tsx`) loads `src/AppFrame.tsx` on every page, the
@@ -72,9 +72,9 @@ browser is served, and a part the analysis lists twice for one file once. What i
 frame's group and missed a page imported from the boot's graph. The second read both and missed a
 `void import()` of a page in the boot, which makes a third group on every page, with every gate
 green. Naming groups to read fails open for the group nobody named. So the check also refuses any
-lazy load that could make one: inside the boot's and the frame's files the only lazy load allowed is
-the frame itself, and from every route's hydration the only own modules loaded lazily are the boot
-and the not-found page. A route's own view is loaded from that route alone, so the second rule needs
+lazy load that could make one: inside the boot's and the frame's files the only lazy loads allowed
+are the frame itself and the modules `FRAME_ON_DEMAND` names, and from every route's hydration the
+only own modules loaded lazily are the boot and the not-found page. A route's own view is loaded from that route alone, so the second rule needs
 two routes to compare and says nothing about a build with one. Hydration's packages are named too
 (`HYDRATION_PACKAGES`), since a package a page imports through `src/lib/` is on every page before
 any of this runs. Each of these escapes was built, seen to pass, and is now a corpus case and a
@@ -86,13 +86,25 @@ for something larger than its headroom, so the floor is what says the budget has
 two causes, and the finding names both: the frame shrank, or code moved somewhere the check does not
 read.
 
+**A module loaded on a reader's action is named, not measured.** `FRAME_ON_DEMAND` lists the
+modules the shell loads lazily when someone asks for them, today only the help guides
+(`features/help/helpContent.ts`), which the header's panel loads the first time it opens. The check
+allows a lazy load of a named module from the boot or the frame and does not count it, and it
+refuses an entry the frame no longer loads, so the list cannot keep a name nothing needs. A raw
+`import()` brings a loader chunk of its own into the frame, measured at 258 bytes: its output lists
+no module and only the lazy load, and its one part's source is the chunk itself. A file of that
+shape loading only named modules is the bundler's glue and is skipped; any other part in it is
+counted, and a self-named part in any other file is refused as neither the portal's nor a package's.
+**The build cannot tell a load on a press from one fired as the shell mounts**, and the analysis
+names a lazy load by the module it loads, not the module making it, so it cannot say which module
+loads the guides either. The help feature's tests hold both: rendering the header asks the loader
+for nothing, and a sweep of `src/` finds only the loader and the Help page naming the module.
+
 **What it does not hold.** A lazy load shared by several routes and not by all is not judged. A
 package the lists allow is not budgeted, so anything under `node_modules/next` passes at any size. A
 feature that IS named can bring more of itself inside the headroom when it is small: measured, a
 hook the shell already uses importing one constant from a dialog file brought that feature's dialogs
-along and passed. And the help text is still loaded on every page: the
-header reads the whole of `features/help/helpContent.ts` to decide whether a route's section is
-visible. Loading it on demand puts the measure under the floor, which is the floor doing its job.
+along and passed. What `FRAME_ON_DEMAND` names is not judged at all, beyond being loaded lazily.
 
 **Not done, and why.** The inner `lazy` in `routes/areas/query.tsx`, `explore.tsx` and
 `connections.tsx` stays. A page under `src/app/` may not import `components/`, so `next/dynamic` has
@@ -100,6 +112,17 @@ no fallback to show, and that inner boundary is what renders the loading state w
 chunk arrives, and what catches a chunk that fails to load.
 
 ## History
+
+### 2026-11-28
+
+- **Changed:** the help guides left the frame. At `8970ffd49` every page loaded 235,917 bytes of the
+  portal's own source before its view, 83,216 of them `features/help/helpContent.ts`, because the
+  header read every guide to decide whether a route's section was visible. The header now answers
+  from `HELP_SURFACES` and the ids the flags hide, the panel loads the guides when it first opens,
+  and the measure fell to 152,756, under the floor of 197,000, which was the floor doing its job.
+  Both numbers were re-derived by the rule beside them: the budget from 275,000 to 178,000 and the
+  floor from 197,000 to 127,000. The lazy-edge rule gained `FRAME_ON_DEMAND`, its stale-entry
+  finding, and the loader chunk's exception. No spec: one finding of the same review.
 
 ### 2026-11-27
 

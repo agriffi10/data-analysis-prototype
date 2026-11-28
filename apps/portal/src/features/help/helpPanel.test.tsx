@@ -15,6 +15,7 @@ import {FEATURE_FLAG_DEFAULTS, featureFlagKeys} from '../feature-flags';
 import {getFeatureFlags} from '../feature-flags/featureFlags.service';
 import type {FeatureFlags} from '../feature-flags';
 import {configValue} from '../../lib/runtimeConfig';
+import {loadHelpSections} from './help.service';
 import type {HelpSectionId} from './help.types';
 
 // The AWS boundary the header mounts for the bell's unread indicator, and the only thing
@@ -31,7 +32,15 @@ vi.mock('../feature-flags/featureFlags.service', async (importActual) => ({
   getFeatureFlags: vi.fn()
 }));
 
+// The guides' loader, the panel's one seam. It loads the real content unless a test says
+// otherwise, so every test here also counts when, and how often, the guides were asked for.
+vi.mock('./help.service', async (importActual) => {
+  const actual = await importActual<typeof import('./help.service')>();
+  return {...actual, loadHelpSections: vi.fn(actual.loadHelpSections)};
+});
+
 beforeEach(() => {
+  vi.mocked(loadHelpSections).mockClear();
   vi.mocked(getFeatureFlags).mockResolvedValue({success: true, data: FEATURE_FLAG_DEFAULTS});
 });
 
@@ -94,21 +103,22 @@ describe('HelpPanel', () => {
       {queryClient: clientWithFlags(overrides), seedFeatureFlags: false}
     );
 
-  it('is named for its section and holds that section’s guides and no other’s', () => {
+  it('is named for its section and holds that section’s guides and no other’s', async () => {
     renderPanel('query');
 
-    const dialog = screen.getByRole('dialog', {name: section('query').label});
+    const dialog = await screen.findByRole('dialog', {name: section('query').label});
     for (const guide of section('query').guides) {
       expect(within(dialog).getByRole('button', byTitle(guide.title)), guide.id).toBeInTheDocument();
     }
     expect(within(dialog).queryByRole('button', byTitle('Upload files'))).not.toBeInTheDocument();
   });
 
-  it('drops a guide the flags hide, exactly as the full page does', () => {
+  it('drops a guide the flags hide, exactly as the full page does', async () => {
     const hidden = 'When a move or copy is refused';
     const shown = 'Upload files';
 
     const {unmount} = renderPanel('files', {asyncFileOperations: false});
+    await screen.findByRole('dialog', {name: 'Files'});
     expect(screen.queryByRole('button', byTitle(hidden))).not.toBeInTheDocument();
     // A neighbour in the same section, so the absence above cannot be an empty panel.
     expect(screen.getByRole('button', byTitle(shown))).toBeInTheDocument();
@@ -126,7 +136,7 @@ describe('HelpPanel', () => {
     page.unmount();
 
     renderPanel('files');
-    expect(screen.getByRole('button', byTitle(hidden))).toBeInTheDocument();
+    expect(await screen.findByRole('button', byTitle(hidden))).toBeInTheDocument();
   });
 
   it('reaches the guide→flag registry from exactly ONE module in this feature', () => {
@@ -144,7 +154,30 @@ describe('HelpPanel', () => {
     expect(callers).toEqual(['./visibleSections.ts']);
   });
 
-  it('renders the same guide card markup the full page renders', () => {
+  it('is the only shipped module that loads the guides lazily, and the Help page the only one that imports them', () => {
+    // What every page loads is held by the build's frame check, and it allows the guides to be
+    // loaded lazily from the shell. It cannot tell a load on the reader's press from one fired
+    // as the header mounts; the header tests below can, but only for a load through the
+    // service they count. So no other module may reach the guides by any import at all.
+    const sources = import.meta.glob('/src/**/*.{ts,tsx}', {query: '?raw', import: 'default', eager: true}) as Record<
+      string,
+      string
+    >;
+    const modules = Object.entries(sources).filter(([path]) => !/\.test\.|\/test\//.test(path));
+    expect(modules.length, 'the source sweep matched nothing').toBeGreaterThan(100);
+
+    const reaching = modules
+      // Any specifier naming the module, static, re-exported or lazy; not a mention in prose.
+      .filter(([, source]) => /\b(?:from|import|require)\s*\(?\s*['"`][^'"`]*\bhelpContent\b/.test(source))
+      .map(([path]) => path)
+      .sort();
+    expect(reaching).toEqual(['/src/features/help/HelpPage.tsx', '/src/features/help/help.service.ts']);
+    const service = sources['/src/features/help/help.service.ts'];
+    expect(service).toMatch(/await import\('\.\/helpContent'\)/);
+    expect(service).not.toMatch(/from '\.\/helpContent'/);
+  });
+
+  it('renders the same guide card markup the full page renders', async () => {
     // The one difference the page adds is an anchor WRAPPER carrying the deep-link id; the
     // card itself is the same component with the same props, which is what this compares.
     const guide = section('query').guides[0];
@@ -161,27 +194,28 @@ describe('HelpPanel', () => {
     unmount();
 
     renderPanel('query');
+    await screen.findByRole('dialog', {name: 'Query'});
     expect(cardHtml()).toBe(fromPage);
   });
 
-  it('issues no network request — the content is bundled', () => {
+  it('issues no network request — the guides are a chunk of the build, not an API read', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     renderPanel('files');
-    expect(screen.getByRole('dialog', {name: 'Files'})).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', {name: 'Files'})).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
 
   // ─── FR-008: full-height sheet on mobile, right-hand sheet above it ──────────
 
-  it('takes the drawer’s full-height variant, and keeps the close control out of the scroll area', () => {
+  it('takes the drawer’s full-height variant, and keeps the close control out of the scroll area', async () => {
     // Class assertions, because jsdom has no layout: what they pin is that the panel asks for
     // the full-height variant (full width and height below tablet, capped right-hand sheet
     // above) rather than the docked bottom sheet. That it LOOKS right at each width, and that
     // the page beneath does not scroll sideways, are live checks.
     renderPanel('files');
 
-    const dialog = screen.getByRole('dialog', {name: 'Files'});
+    const dialog = await screen.findByRole('dialog', {name: 'Files'});
     expect(dialog).toHaveClass('w-full', 'h-full', 'tablet:max-w-[440px]');
 
     const close = screen.getByRole('button', {name: 'Close help'});
@@ -203,7 +237,7 @@ describe('the header help control', () => {
 
     await user.click(control);
 
-    expect(screen.getByRole('dialog', {name: 'Files'})).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', {name: 'Files'})).toBeInTheDocument();
     expect(screen.getByRole('button', {name: 'Help for this page'})).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText('location')).toHaveTextContent('/files');
   });
@@ -214,7 +248,7 @@ describe('the header help control', () => {
   it('clamps a closed guide heading to one line, and lets the open one wrap', async () => {
     const {user} = renderHeaderAt('/files');
     await user.click(screen.getByRole('button', {name: 'Help for this page'}));
-    const panel = screen.getByRole('dialog', {name: 'Files'});
+    const panel = await screen.findByRole('dialog', {name: 'Files'});
 
     // The FIRST card opens by default, so one of each state is on screen without driving one.
     const headings = [...panel.querySelectorAll('button[aria-expanded] span > span:first-child')];
@@ -260,7 +294,7 @@ describe('the header help control', () => {
     const {user} = renderHeaderAt('/files');
 
     await user.click(screen.getByRole('button', {name: 'Open navigation'}));
-    const drawer = screen.getByRole('dialog', {name: 'Navigation'});
+    const drawer = await screen.findByRole('dialog', {name: 'Navigation'});
     expect(within(drawer).getByRole('link', {name: /Help/})).toHaveAttribute('href', '/help');
   });
 
@@ -268,12 +302,59 @@ describe('the header help control', () => {
     for (const surface of HELP_SURFACES) {
       const {user, unmount} = renderHeaderAt(surface.path);
       await user.click(screen.getByRole('button', {name: 'Help for this page'}));
-      expect(screen.getByRole('heading', {level: 2}), surface.path).toHaveTextContent(section(surface.sectionId).label);
+      expect(
+        await screen.findByRole('heading', {level: 2, name: section(surface.sectionId).label}),
+        surface.path
+      ).toBeInTheDocument();
       unmount();
     }
   });
 
   // ─── FR-007: a gated page's help is gated with the page ──────────────────────
+
+  it('loads the guides only when it is opened, and says so while they arrive', async () => {
+    const actual = await vi.importActual<typeof import('./help.service')>('./help.service');
+    let arrive: () => void = () => undefined;
+    vi.mocked(loadHelpSections).mockImplementationOnce(
+      () => new Promise((resolve) => (arrive = () => void actual.loadHelpSections().then(resolve)))
+    );
+    const {user} = renderHeaderAt('/files');
+    // The header is on every page: rendering it asks for nothing.
+    expect(loadHelpSections).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', {name: 'Help for this page'}));
+    const loading = screen.getByRole('dialog', {name: 'Help'});
+    expect(within(loading).getByRole('status')).toHaveTextContent('Loading the guides…');
+    act(() => arrive());
+
+    const dialog = await screen.findByRole('dialog', {name: 'Files'});
+    expect(within(dialog).getByRole('button', byTitle('Upload files'))).toBeInTheDocument();
+    expect(loadHelpSections).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the guides cannot be loaded, and loads them on Try again without losing focus', async () => {
+    vi.mocked(loadHelpSections).mockResolvedValueOnce({
+      success: false,
+      error: {message: 'Failed to load chunk', code: 'ChunkLoadError'}
+    });
+    const {user} = renderHeaderAt('/files');
+
+    await user.click(screen.getByRole('button', {name: 'Help for this page'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The guides could not be loaded. Check your connection and try again.'
+    );
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    const dialog = await screen.findByRole('dialog', {name: 'Files'});
+    expect(within(dialog).getByRole('button', byTitle('Upload files'))).toBeInTheDocument();
+    // The button that was pressed is gone. Focus stays in the panel rather than falling to
+    // the page beneath, and on the guides rather than on the panel's frame.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(within(dialog).getByRole('button', byTitle('Upload files')).closest('[tabindex="-1"]')).toBe(
+      document.activeElement
+    );
+    expect(loadHelpSections).toHaveBeenCalledTimes(2);
+  });
 
   it('falls back to navigation on a route whose feature is off', () => {
     // Nothing declares this. With `dataExplorer` off the Data Explorer SECTION is already
@@ -311,7 +392,7 @@ describe('the header help control', () => {
     );
 
     await user.click(screen.getByRole('button', {name: 'Help for this page'}));
-    expect(screen.getByRole('dialog', {name: 'Files'})).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', {name: 'Files'})).toBeInTheDocument();
 
     await publish({...FEATURE_FLAG_DEFAULTS, files: false});
     await waitFor(() => expect(screen.getByRole('link', {name: 'Help & guides'})).toBeInTheDocument());
@@ -398,7 +479,7 @@ describe('the panel’s dismissal and focus behaviour', () => {
     const {user} = renderShell('/files');
 
     await user.click(screen.getByRole('button', {name: 'Help for this page'}));
-    const dialog = screen.getByRole('dialog', {name: 'Files'});
+    const dialog = await screen.findByRole('dialog', {name: 'Files'});
     within(dialog).getByRole('link', {name: 'Open the full guide'}).focus();
     await user.tab();
 
@@ -422,7 +503,7 @@ describe('the panel’s dismissal and focus behaviour', () => {
 
     await user.click(screen.getByRole('link', {name: 'To notifications'}));
     await user.click(screen.getByRole('button', {name: 'Help for this page'}));
-    expect(screen.getByRole('dialog', {name: 'Notifications'})).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', {name: 'Notifications'})).toBeInTheDocument();
 
     await traverse(-1);
 
@@ -446,6 +527,8 @@ describe('the panel’s dismissal and focus behaviour', () => {
   it('has no axe violations with the panel open', async () => {
     const {user, container} = renderShell('/files');
     await user.click(screen.getByRole('button', {name: 'Help for this page'}));
+    // The LOADED panel, not its loading state.
+    await screen.findByRole('dialog', {name: 'Files'});
 
     // The DRIVEN container, and the COMPONENT options: the shared drawer is an
     // `<aside role="dialog">`, which the route options' `aria-allowed-role` rule rejects.

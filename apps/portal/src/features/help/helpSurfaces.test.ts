@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {HELP_SURFACES} from './helpSurfaces';
+import {HELP_SURFACES, resolveHelpSurface} from './helpSurfaces';
 import {HELP_SECTIONS} from './helpContent';
-import {GATED_SURFACES} from '../feature-flags';
+import {visibleHelpSections} from './visibleSections';
+import {FEATURE_FLAG_KEYS, GATED_SURFACES, hiddenHelpIds} from '../feature-flags';
+import type {FeatureFlagKey} from '../feature-flags';
 import {AREAS} from '../../lib/navigation';
 
 const SOURCE = import.meta.glob('./helpSurfaces.ts', {query: '?raw', import: 'default', eager: true}) as Record<
@@ -30,6 +32,30 @@ describe('HELP_SURFACES', () => {
     for (const surface of HELP_SURFACES) {
       expect(routed.has(surface.path), `${surface.path} is in no area record`).toBe(true);
     }
+  });
+
+  it('offers a panel, under every combination of flags, exactly where the guides have a section to show', () => {
+    // The header answers from this registry and the hidden ids alone, so every page can ask
+    // without loading the guides. The panel answers from the guides. Derived both ways here,
+    // so the small answer cannot drift from the content it stands in for.
+    expect(FEATURE_FLAG_KEYS.length, 'no flags were read').toBeGreaterThan(5);
+    let offered = 0;
+    let withheld = 0;
+    for (let mask = 0; mask < 2 ** FEATURE_FLAG_KEYS.length; mask++) {
+      const isEnabled = (key: FeatureFlagKey) => (mask & (1 << FEATURE_FLAG_KEYS.indexOf(key))) !== 0;
+      const hidden = hiddenHelpIds(isEnabled);
+      const shown = new Set(visibleHelpSections(HELP_SECTIONS, isEnabled).map((section) => section.id));
+      for (const surface of HELP_SURFACES) {
+        const fromRegistry = resolveHelpSurface(surface.path, (id) => !hidden.has(id));
+        const fromContent = shown.has(surface.sectionId) ? surface.sectionId : null;
+        expect(fromRegistry, `${surface.path} at flags ${mask.toString(2)}`).toBe(fromContent);
+        if (fromContent) offered++;
+        else withheld++;
+      }
+    }
+    // Both answers occur, so neither side can pass by being constant.
+    expect(offered).toBeGreaterThan(0);
+    expect(withheld).toBeGreaterThan(0);
   });
 
   it('maps each path once', () => {
