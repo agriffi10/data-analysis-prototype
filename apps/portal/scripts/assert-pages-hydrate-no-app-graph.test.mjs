@@ -321,7 +321,7 @@ describe('the page gate’s frame check', () => {
   const withParts = (...parts) => ({files: {'frame.js': {parts: [...FRAME_PARTS, ...parts]}}});
   const explorer = [src('src/features/data-explorer/DataExplorerWorkspace.tsx'), 140_000];
   const over =
-    "every page loads 290000 bytes of the portal's own source before its view, over the budget of 178000: the largest are features/data-explorer 140000, components 80000, lib 49000, features/help 20000";
+    "every page loads 290000 bytes of the portal's own source before its view, over the budget of 180000: the largest are features/data-explorer 140000, components 80000, lib 49000, features/help 20000";
 
   it('passes what every page loads today, and counts neither a package, nor what only the server is sent, nor a part twice', () => {
     expect(framed()).toEqual({findings: [], bytes: FRAME_BYTES});
@@ -353,13 +353,13 @@ describe('the page gate’s frame check', () => {
     const bare = {'boot-lazy.js': {parts: [['[project]/node_modules/next/dist/client/app-dir/link.js', 1]]}};
     const sized = (bytes) =>
       framed({boot: bare, files: {'frame.js': {parts: [[src('src/components/Header.tsx'), bytes]]}}});
-    expect(sized(178_000).findings).toEqual([]);
-    expect(sized(178_001).findings).toEqual([
-      "every page loads 178001 bytes of the portal's own source before its view, over the budget of 178000: the largest are components 178001 (on /files)"
+    expect(sized(180_000).findings).toEqual([]);
+    expect(sized(180_001).findings).toEqual([
+      "every page loads 180001 bytes of the portal's own source before its view, over the budget of 180000: the largest are components 180001 (on /files)"
     ]);
-    expect(sized(127_000).findings).toEqual([]);
-    expect(sized(126_999).findings).toEqual([
-      "every page loads 126999 bytes of the portal's own source before its view, under the 127000 the budget of 178000 expects: either it shrank, and FRAME_BUDGET_BYTES and FRAME_FLOOR_BYTES are lowered to fit, or code moved into a group this does not read (on /files)"
+    expect(sized(129_000).findings).toEqual([]);
+    expect(sized(128_999).findings).toEqual([
+      "every page loads 128999 bytes of the portal's own source before its view, under the 129000 the budget of 180000 expects: either it shrank, and FRAME_BUDGET_BYTES and FRAME_FLOOR_BYTES are lowered to fit, or code moved into a group this does not read (on /files)"
     ]);
   });
 

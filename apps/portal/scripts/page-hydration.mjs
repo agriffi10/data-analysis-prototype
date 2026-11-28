@@ -281,7 +281,7 @@ const BOOT = `${WORKSPACE}src/PortalBoot.tsx`;
  * smaller than every feature: several fit inside it whole, which is why the features and folders
  * allowed here are named below and fail at any size.
  */
-export const FRAME_BUDGET_BYTES = 178_000;
+export const FRAME_BUDGET_BYTES = 180_000;
 
 /**
  * The least they are expected to carry. A budget only fires for something larger than its headroom,
@@ -289,7 +289,7 @@ export const FRAME_BUDGET_BYTES = 178_000;
  * Falling under this has two causes and the finding names both: the frame really shrank (lower both
  * numbers), or code moved out of the two groups this reads into another one every page loads.
  */
-export const FRAME_FLOOR_BYTES = 127_000;
+export const FRAME_FLOOR_BYTES = 129_000;
 
 /**
  * The packages the shell needs: server state, the focus trap its dialogs and drawers use, and the

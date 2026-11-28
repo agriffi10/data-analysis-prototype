@@ -122,9 +122,10 @@ chunk arrives, and what catches a chunk that fails to load.
   portal's own source before its view, 83,216 of them `features/help/helpContent.ts`, because the
   header read every guide to decide whether a route's section was visible. The header now answers
   from `HELP_SURFACES` and the ids the flags hide, the panel loads the guides when it first opens,
-  and the measure fell to 152,756, under the floor of 197,000, which was the floor doing its job.
-  Both numbers were re-derived by the rule beside them: the budget from 275,000 to 178,000 and the
-  floor from 197,000 to 127,000. The lazy-edge rule gained `FRAME_ON_DEMAND`, its stale-entry
+  and the measure fell to 152,756 at the change's own base, under the floor of 197,000, which was
+  the floor doing its job. Rebased onto `96b0a902f`, which added two render-scope specs' shell
+  code, it measured 154,552, and both numbers were re-derived from that line by the rule beside
+  them: the budget from 275,000 to 180,000 and the floor from 197,000 to 129,000. The lazy-edge rule gained `FRAME_ON_DEMAND`, its stale-entry
   finding, and the loader chunk's exception, capped at `LOADER_GLUE_MAX_BYTES`. No spec: one
   finding of the same review.
 
