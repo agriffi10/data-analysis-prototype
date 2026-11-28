@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent} from 'react';
+import {useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef} from 'react';
 import {useQueryRuns, type QueryRunsContextValue} from './queryRunsContext';
 import type {RunOwner} from './useQueryRunsEngine';
 import type {ParsedStatement, QueryTab, RunScope} from './query.types';
@@ -32,6 +32,10 @@ export type UseTabRunsResult = Omit<QueryRunsContextValue, 'submitBatch' | 'hand
  * workspace came back with new ones: a run left behind would go on polling and starting
  * statements with no tab to show or stop it.
  *
+ * `submitBatch` and `handleStop` keep their identity for the life of the hook, so a memoised
+ * reader is not rendered by a keystroke. They are called from events, never while rendering, and
+ * read the active tab and the open tabs as the last commit left them.
+ *
  * @param params - The active tab's id and the open tabs.
  * @returns The run state and its operations, with the active tab as the default target.
  *
@@ -47,16 +51,24 @@ export function useTabRuns({activeTabId, tabs}: {activeTabId: string; tabs: Quer
   useEffect(() => {
     dropOrphanedRuns();
   }, []);
-  return {
-    ...engine,
-    submitBatch: (statements, scope, tabId = activeTabId, owner, link) =>
-      engine.submitBatch(
+  // A layout effect, not a passive one: a click can land after a commit and before its passive
+  // effects run, and would then submit into the tab that was active a render ago.
+  const latest = useRef({activeTabId, tabs});
+  useLayoutEffect(() => {
+    latest.current = {activeTabId, tabs};
+  });
+  const {submitBatch: engineSubmit, handleStop: engineStop} = engine;
+  const submitBatch = useCallback<UseTabRunsResult['submitBatch']>(
+    (statements, scope, tabId = latest.current.activeTabId, owner, link) =>
+      engineSubmit(
         statements,
         scope,
         tabId,
         owner,
-        owner ? undefined : (link ?? tabs.find((t) => t.id === tabId)?.savedQuery)
+        owner ? undefined : (link ?? latest.current.tabs.find((t) => t.id === tabId)?.savedQuery)
       ),
-    handleStop: () => engine.handleStop(activeTabId)
-  };
+    [engineSubmit]
+  );
+  const handleStop = useCallback(() => engineStop(latest.current.activeTabId), [engineStop]);
+  return {...engine, submitBatch, handleStop};
 }

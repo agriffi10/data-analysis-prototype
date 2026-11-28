@@ -59,92 +59,116 @@ export function useQueryTabs(username: string): UseQueryTabsResult {
     [state.tabs, state.activeTabId]
   );
 
-  const setActiveSql = (sql: string) =>
-    update((s) => ({
-      ...s,
-      tabs: s.tabs.map((t) => (t.id === s.activeTabId ? {...t, sql} : t))
-    }));
+  const setActiveSql = useCallback(
+    (sql: string) =>
+      update((s) => ({
+        ...s,
+        tabs: s.tabs.map((t) => (t.id === s.activeTabId ? {...t, sql} : t))
+      })),
+    [update]
+  );
 
-  const setActiveTab = (id: string) => update((s) => (s.tabs.some((t) => t.id === id) ? {...s, activeTabId: id} : s));
+  const setActiveTab = useCallback(
+    (id: string) => update((s) => (s.tabs.some((t) => t.id === id) ? {...s, activeTabId: id} : s)),
+    [update]
+  );
 
-  const setActiveSavedQuery = (link: SavedQueryLink | undefined) =>
-    update((s) => ({
-      ...s,
-      tabs: s.tabs.map((t) => (t.id === s.activeTabId ? {...t, savedQuery: link} : t))
-    }));
+  const setActiveSavedQuery = useCallback(
+    (link: SavedQueryLink | undefined) =>
+      update((s) => ({
+        ...s,
+        tabs: s.tabs.map((t) => (t.id === s.activeTabId ? {...t, savedQuery: link} : t))
+      })),
+    [update]
+  );
 
-  const setActiveTabMeta = (meta: {label?: string; savedQuery?: SavedQueryLink}) =>
-    update((s) => ({
-      ...s,
-      tabs: s.tabs.map((t) => (t.id === s.activeTabId ? {...t, ...meta} : t))
-    }));
+  const setActiveTabMeta = useCallback(
+    (meta: {label?: string; savedQuery?: SavedQueryLink}) =>
+      update((s) => ({
+        ...s,
+        tabs: s.tabs.map((t) => (t.id === s.activeTabId ? {...t, ...meta} : t))
+      })),
+    [update]
+  );
 
   // Keyed by the OBJECT KEY, which is a saved query's identity now that there is no id.
-  const unlinkSavedQuery = (key: string) =>
-    update((s) => ({
-      ...s,
-      tabs: s.tabs.map((t) => (t.savedQuery?.key === key ? {...t, savedQuery: undefined} : t))
-    }));
-
-  const openTab = (opts: OpenTabOpts = {}): string | null => {
-    const current = stateRef.current;
-    if (current.tabs.length >= QUERY_TABS_MAX) return null;
-    const id =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `tab-${current.nextQueryNumber}-${current.tabs.length}`;
-    update((s) => {
-      const named = opts.label !== undefined;
-      const tab: QueryTab = {
-        id,
-        label: named ? opts.label! : `Query ${s.nextQueryNumber}`,
-        sql: opts.sql ?? '',
-        savedQuery: opts.savedQuery
-      };
-      return {
+  const unlinkSavedQuery = useCallback(
+    (key: string) =>
+      update((s) => ({
         ...s,
-        tabs: [...s.tabs, tab],
-        activeTabId: id,
-        // Only blank "Query N" tabs consume a number; named tabs do not.
-        nextQueryNumber: named ? s.nextQueryNumber : s.nextQueryNumber + 1
-      };
-    });
-    return id;
-  };
+        tabs: s.tabs.map((t) => (t.savedQuery?.key === key ? {...t, savedQuery: undefined} : t))
+      })),
+    [update]
+  );
 
-  const closeTab = (id: string) =>
-    update((s) => {
-      if (s.tabs.length <= 1) return s; // always >= 1 tab
-      const idx = s.tabs.findIndex((t) => t.id === id);
-      if (idx === -1) return s;
-      const tabs = s.tabs.filter((t) => t.id !== id);
-      let activeTabId = s.activeTabId;
-      if (id === s.activeTabId) {
-        // Prefer the tab to the left, else the right (now at index 0).
-        const neighbor = idx > 0 ? idx - 1 : 0;
-        activeTabId = tabs[Math.min(neighbor, tabs.length - 1)].id;
-      }
-      return {...s, tabs, activeTabId};
-    });
+  const openTab = useCallback(
+    (opts: OpenTabOpts = {}): string | null => {
+      const current = stateRef.current;
+      if (current.tabs.length >= QUERY_TABS_MAX) return null;
+      const id =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `tab-${current.nextQueryNumber}-${current.tabs.length}`;
+      update((s) => {
+        const named = opts.label !== undefined;
+        const tab: QueryTab = {
+          id,
+          label: named ? opts.label! : `Query ${s.nextQueryNumber}`,
+          sql: opts.sql ?? '',
+          savedQuery: opts.savedQuery
+        };
+        return {
+          ...s,
+          tabs: [...s.tabs, tab],
+          activeTabId: id,
+          // Only blank "Query N" tabs consume a number; named tabs do not.
+          nextQueryNumber: named ? s.nextQueryNumber : s.nextQueryNumber + 1
+        };
+      });
+      return id;
+    },
+    [update]
+  );
+
+  const closeTab = useCallback(
+    (id: string) =>
+      update((s) => {
+        if (s.tabs.length <= 1) return s; // always >= 1 tab
+        const idx = s.tabs.findIndex((t) => t.id === id);
+        if (idx === -1) return s;
+        const tabs = s.tabs.filter((t) => t.id !== id);
+        let activeTabId = s.activeTabId;
+        if (id === s.activeTabId) {
+          // Prefer the tab to the left, else the right (now at index 0).
+          const neighbor = idx > 0 ? idx - 1 : 0;
+          activeTabId = tabs[Math.min(neighbor, tabs.length - 1)].id;
+        }
+        return {...s, tabs, activeTabId};
+      }),
+    [update]
+  );
 
   // Clear, scoped to the active tab: empty its SQL and reset the tab back to
   // a fresh blank "Query N" — drop any saved-query link and relabel
   // (consuming a query number, like a brand-new tab). Other tabs untouched.
-  const clearActive = () =>
-    update((s) => ({
-      ...s,
-      tabs: s.tabs.map((t) =>
-        t.id === s.activeTabId
-          ? {
-              ...t,
-              sql: '',
-              label: `Query ${s.nextQueryNumber}`,
-              savedQuery: undefined
-            }
-          : t
-      ),
-      nextQueryNumber: s.nextQueryNumber + 1
-    }));
+  const clearActive = useCallback(
+    () =>
+      update((s) => ({
+        ...s,
+        tabs: s.tabs.map((t) =>
+          t.id === s.activeTabId
+            ? {
+                ...t,
+                sql: '',
+                label: `Query ${s.nextQueryNumber}`,
+                savedQuery: undefined
+              }
+            : t
+        ),
+        nextQueryNumber: s.nextQueryNumber + 1
+      })),
+    [update]
+  );
 
   return {
     tabs: state.tabs,

@@ -1,4 +1,4 @@
-import {Fragment} from 'react';
+import {Fragment, memo} from 'react';
 import {CollapsibleRail} from '../../components/CollapsibleRail';
 import {DatabaseRowIcon} from '../../components/icons';
 import {DatabaseNode} from './DatabaseNode';
@@ -111,8 +111,11 @@ export function SchemaTree({connections = [], actions}: {connections?: Connectio
  * tables. Loading / empty / "setting up" / error states render per node. The
  * panel narrows to 220px in the tablet band and is hidden below
  * it, where the drawer carries the tree instead.
+ *
+ * Memoised: the workspace renders on every keystroke, and both props keep their identity across
+ * one, so the rail and every table row in it are left alone.
  */
-export function SchemaBrowser({
+export const SchemaBrowser = memo(function SchemaBrowser({
   connections = [],
   actions
 }: {
@@ -131,4 +134,4 @@ export function SchemaBrowser({
       />
     </CollapsibleRail>
   );
-}
+});

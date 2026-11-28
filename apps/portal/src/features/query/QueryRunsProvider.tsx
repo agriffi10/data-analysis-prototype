@@ -1,4 +1,4 @@
-import {useRef, useState, type ReactNode} from 'react';
+import {useMemo, useRef, useState, type ReactNode} from 'react';
 import {useToast} from '../../components/toastContext';
 import {useIsMobile} from '../../lib/useBreakpoint';
 import {MobileSurfaceContext, QueryRunsContext} from './queryRunsContext';
@@ -23,7 +23,47 @@ import {useQueryRunsEngine} from './useQueryRunsEngine';
 export function QueryRunsProvider({username, children}: {username: string; children: ReactNode}) {
   const toast = useToast();
   const {appendEntry, updateEntry} = useQueryHistoryWriters(username || null);
-  const {pollers, ...engine} = useQueryRunsEngine({username, appendEntry, updateEntry, toast});
+  const {
+    pollers,
+    runs,
+    statuses,
+    runErrors,
+    dismissed,
+    submitBatch,
+    handleStop,
+    dropRunState,
+    dismissError,
+    selectResultTab,
+    closeResultTab
+  } = useQueryRunsEngine({username, appendEntry, updateEntry, toast});
+  // A fresh object here would render every reader of the runs whenever the shell renders, run or
+  // no run; the engine's functions are stable, so this changes only with a run's state.
+  const engine = useMemo(
+    () => ({
+      runs,
+      statuses,
+      runErrors,
+      dismissed,
+      submitBatch,
+      handleStop,
+      dropRunState,
+      dismissError,
+      selectResultTab,
+      closeResultTab
+    }),
+    [
+      runs,
+      statuses,
+      runErrors,
+      dismissed,
+      submitBatch,
+      handleStop,
+      dropRunState,
+      dismissError,
+      selectResultTab,
+      closeResultTab
+    ]
+  );
   const [view, setView] = useState<MobileQueryView>({kind: 'home'});
   const [homeTab, setHomeTab] = useState<MobileHomeTab>('saved');
   const [run, setRun] = useState<MobileRun | null>(null);
@@ -42,9 +82,14 @@ export function QueryRunsProvider({username, children}: {username: string; child
     }
   }
 
+  const mobileSurface = useMemo(
+    () => ({view, setView, homeTab, setHomeTab, run, setRun, tokenRef}),
+    [view, homeTab, run]
+  );
+
   return (
     <QueryRunsContext.Provider value={engine}>
-      <MobileSurfaceContext.Provider value={{view, setView, homeTab, setHomeTab, run, setRun, tokenRef}}>
+      <MobileSurfaceContext.Provider value={mobileSurface}>
         {pollers}
         {children}
       </MobileSurfaceContext.Provider>

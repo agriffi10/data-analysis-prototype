@@ -124,7 +124,8 @@ type Params = {
  * state mirrors it for render.
  *
  * It knows nothing about which tab is active or what the tabs hold; the page binds those through
- * `useTabRuns`.
+ * `useTabRuns`. Every function it returns keeps its identity for the life of the engine, so the
+ * context value the provider builds from them changes only when a run's state does.
  *
  * @param params - The signed-in user, the history writers and the toast a refused Stop goes to.
  * @returns The run state, the pollers to render, and the operations on it.
@@ -347,149 +348,158 @@ export function useQueryRunsEngine({username, appendEntry, updateEntry, toast}: 
   // the previous batch's result tabs are cleared. Returns whether the
   // submit began, so a caller that tracks its own run (the mobile results view)
   // doesn't start waiting on a run the guards below refused.
-  const submitBatch = (
-    statements: ParsedStatement[],
-    scope: RunScope,
-    tabId: string,
-    owner?: RunOwner,
-    link?: {key: string; name: string}
-  ): boolean => {
-    if (statements.length === 0) return false;
-    // De-dupe guard. The ref reflects a submit already in flight for this tab even
-    // before its `runs` entry commits, so a rapid double-trigger (e.g. View data
-    // opens a tab and calls submit in the same tick) starts at most one execution.
-    if (submittingTabsRef.current.has(tabId)) return false;
-    // Read the ref, not the render snapshot — it reflects a run installed in
-    // this same tick (the submittingTabsRef guard is released before re-render).
-    const existing = runsRef.current[tabId];
-    if (existing && !existing.done) return false;
-    submittingTabsRef.current.add(tabId);
-    const submitToken = {};
-    submitTokensRef.current.set(tabId, submitToken);
+  const submitBatch = useCallback(
+    (
+      statements: ParsedStatement[],
+      scope: RunScope,
+      tabId: string,
+      owner?: RunOwner,
+      link?: {key: string; name: string}
+    ): boolean => {
+      if (statements.length === 0) return false;
+      // De-dupe guard. The ref reflects a submit already in flight for this tab even
+      // before its `runs` entry commits, so a rapid double-trigger (e.g. View data
+      // opens a tab and calls submit in the same tick) starts at most one execution.
+      if (submittingTabsRef.current.has(tabId)) return false;
+      // Read the ref, not the render snapshot — it reflects a run installed in
+      // this same tick (the submittingTabsRef guard is released before re-render).
+      const existing = runsRef.current[tabId];
+      if (existing && !existing.done) return false;
+      submittingTabsRef.current.add(tabId);
+      const submitToken = {};
+      submitTokensRef.current.set(tabId, submitToken);
 
-    const linkedSaved = owner ? owner.savedQuery : link;
+      const linkedSaved = owner ? owner.savedQuery : link;
 
-    setRunErrors((e) => ({...e, [tabId]: null}));
-    // A start that fails installs no run, so the tab keeps the previous one — whose banner the
-    // user may have closed — and `dismissed` stays as they left it. The tab's own start error
-    // shows past it (the workspace reads `runErrors` ahead of `dismissed`); an owned submit's
-    // goes to the owner instead, since the editor shell reads the tab's.
-    const reportStartFailure = (message: string) => {
-      if (owner) owner.onOutcome(false, message);
-      else setRunErrors((e) => ({...e, [tabId]: message}));
-    };
-    void (async () => {
-      try {
-        // Athena refuses a statement over its length bound with an error that maps to nothing a
-        // user can act on, so every statement of the batch is measured before the first starts.
-        if (statements.some((statement) => exceedsAthenaQueryLimit(statement.sql))) {
-          reportStartFailure(toUserText({code: 'QueryStatementTooLong'}));
-          return;
-        }
-        const first = statements[0];
-        // no execution database context — the query fully-qualifies its
-        // own tables. Results land in the personal prefix (runQuery's default); a
-        // shared destination is chosen explicitly at Save time.
-        const result = await runQuery({
-          sql: first.sql,
-          username
-        });
-        if (!result.success) {
-          reportStartFailure(toUserText(result.error));
-          return;
-        }
-        const id = result.data.queryExecutionId;
-        // Reset any prior terminal status so the UI shows "running" immediately.
-        setStatuses((s) => ({...s, [tabId]: undefined}));
-        // Persist the history entry BEFORE recording the run (which mounts the
-        // poller). The finalizer's updateEntry is a read-modify-write, so if the
-        // append hasn't landed yet it would read a history without this entry and
-        // no-op — losing the terminal status and leaving history looking empty/
-        // stale. Awaiting the append closes that race for fast queries.
-        await appendEntry({
-          queryExecutionId: id,
-          sql: first.sql,
-          // Informational only (there's no active database). The
-          // personal database is the fixed default context recorded for display.
-          database: username,
-          submittedAt: new Date().toISOString(),
-          ...(linkedSaved && {
-            savedQueryKey: linkedSaved.key,
-            savedQueryName: linkedSaved.name
-          })
-        }).catch((e) => logBackgroundFailure('query-history', e));
-        // Closed while the entry was being recorded: installing the run now would mount a poller
-        // and carry the batch on, statement by statement, for a tab nobody can see or stop.
-        if (submitTokensRef.current.get(tabId) !== submitToken) {
-          cancelExecution(id);
-          return;
-        }
-        updateRuns((r) => ({
-          ...r,
-          [tabId]: {
-            scope,
-            statements,
-            currentIndex: 0,
-            executionId: id,
-            startedAt: Date.now(),
-            submittedSql: first.sql,
-            resultTabs: [],
-            activeResultTabIndex: 0,
-            done: false,
-            ...(linkedSaved && {savedQuery: {key: linkedSaved.key, name: linkedSaved.name}}),
-            ...(owner && {token: owner.token})
+      setRunErrors((e) => ({...e, [tabId]: null}));
+      // A start that fails installs no run, so the tab keeps the previous one — whose banner the
+      // user may have closed — and `dismissed` stays as they left it. The tab's own start error
+      // shows past it (the workspace reads `runErrors` ahead of `dismissed`); an owned submit's
+      // goes to the owner instead, since the editor shell reads the tab's.
+      const reportStartFailure = (message: string) => {
+        if (owner) owner.onOutcome(false, message);
+        else setRunErrors((e) => ({...e, [tabId]: message}));
+      };
+      void (async () => {
+        try {
+          // Athena refuses a statement over its length bound with an error that maps to nothing a
+          // user can act on, so every statement of the batch is measured before the first starts.
+          if (statements.some((statement) => exceedsAthenaQueryLimit(statement.sql))) {
+            reportStartFailure(toUserText({code: 'QueryStatementTooLong'}));
+            return;
           }
-        }));
-        // The banner re-opens here, not at submit, where it re-showed the PREVIOUS run's verdict
-        // for the whole start and history round-trip. The run just replaced the one whose banner
-        // was closed, so re-opening can show only this run's own verdict — an owned run's too,
-        // which the editor shell never shows.
-        setDismissed((d) => ({...d, [tabId]: false}));
-        owner?.onOutcome(true);
-      } catch (e) {
-        // Services don't throw by contract, but an unreported submit would leave
-        // a caller waiting on an outcome that never comes.
-        reportStartFailure(toUserText(e));
-      } finally {
-        // Hand off to the state-based guard: once `runs[tabId]` commits (success) or
-        // the run errored (retryable), the ref no longer needs to block.
-        submittingTabsRef.current.delete(tabId);
-        if (submitTokensRef.current.get(tabId) === submitToken) submitTokensRef.current.delete(tabId);
-      }
-    })();
-    return true;
-  };
+          const first = statements[0];
+          // no execution database context — the query fully-qualifies its
+          // own tables. Results land in the personal prefix (runQuery's default); a
+          // shared destination is chosen explicitly at Save time.
+          const result = await runQuery({
+            sql: first.sql,
+            username
+          });
+          if (!result.success) {
+            reportStartFailure(toUserText(result.error));
+            return;
+          }
+          const id = result.data.queryExecutionId;
+          // Reset any prior terminal status so the UI shows "running" immediately.
+          setStatuses((s) => ({...s, [tabId]: undefined}));
+          // Persist the history entry BEFORE recording the run (which mounts the
+          // poller). The finalizer's updateEntry is a read-modify-write, so if the
+          // append hasn't landed yet it would read a history without this entry and
+          // no-op — losing the terminal status and leaving history looking empty/
+          // stale. Awaiting the append closes that race for fast queries.
+          await appendEntry({
+            queryExecutionId: id,
+            sql: first.sql,
+            // Informational only (there's no active database). The
+            // personal database is the fixed default context recorded for display.
+            database: username,
+            submittedAt: new Date().toISOString(),
+            ...(linkedSaved && {
+              savedQueryKey: linkedSaved.key,
+              savedQueryName: linkedSaved.name
+            })
+          }).catch((e) => logBackgroundFailure('query-history', e));
+          // Closed while the entry was being recorded: installing the run now would mount a poller
+          // and carry the batch on, statement by statement, for a tab nobody can see or stop.
+          if (submitTokensRef.current.get(tabId) !== submitToken) {
+            cancelExecution(id);
+            return;
+          }
+          updateRuns((r) => ({
+            ...r,
+            [tabId]: {
+              scope,
+              statements,
+              currentIndex: 0,
+              executionId: id,
+              startedAt: Date.now(),
+              submittedSql: first.sql,
+              resultTabs: [],
+              activeResultTabIndex: 0,
+              done: false,
+              ...(linkedSaved && {savedQuery: {key: linkedSaved.key, name: linkedSaved.name}}),
+              ...(owner && {token: owner.token})
+            }
+          }));
+          // The banner re-opens here, not at submit, where it re-showed the PREVIOUS run's verdict
+          // for the whole start and history round-trip. The run just replaced the one whose banner
+          // was closed, so re-opening can show only this run's own verdict — an owned run's too,
+          // which the editor shell never shows.
+          setDismissed((d) => ({...d, [tabId]: false}));
+          owner?.onOutcome(true);
+        } catch (e) {
+          // Services don't throw by contract, but an unreported submit would leave
+          // a caller waiting on an outcome that never comes.
+          reportStartFailure(toUserText(e));
+        } finally {
+          // Hand off to the state-based guard: once `runs[tabId]` commits (success) or
+          // the run errored (retryable), the ref no longer needs to block.
+          submittingTabsRef.current.delete(tabId);
+          if (submitTokensRef.current.get(tabId) === submitToken) submitTokensRef.current.delete(tabId);
+        }
+      })();
+      return true;
+    },
+    [username, appendEntry, updateRuns, cancelExecution]
+  );
 
   // Stop cancels the in-flight statement AND halts the remainder. The
   // halted flag is set first so the finalizer never starts the next statement,
   // even when the current one outruns the cancel and SUCCEEDs. The poller observes
   // CANCELLED; a refused cancel leaves the statement to settle on its own verdict,
   // so it is said out loud rather than left looking like it worked.
-  const handleStop = (tabId: string) => {
-    const run = runsRef.current[tabId];
-    if (!run || run.done) return;
-    updateRuns((r) => {
-      const cur = r[tabId];
-      if (!cur || cur.done) return r;
-      return {...r, [tabId]: {...cur, halted: true}};
-    });
-    cancelExecution(run.executionId);
-  };
+  const handleStop = useCallback(
+    (tabId: string) => {
+      const run = runsRef.current[tabId];
+      if (!run || run.done) return;
+      updateRuns((r) => {
+        const cur = r[tabId];
+        if (!cur || cur.done) return r;
+        return {...r, [tabId]: {...cur, halted: true}};
+      });
+      cancelExecution(run.executionId);
+    },
+    [updateRuns, cancelExecution]
+  );
 
   // Drop the closed tab's in-memory run state (its execution keeps running
   // server-side; history is the durable record).
-  const dropRunState = (id: string) => {
-    submitTokensRef.current.delete(id);
-    const without = <T,>(m: Record<string, T>) => {
-      const next = {...m};
-      delete next[id];
-      return next;
-    };
-    updateRuns(without);
-    setStatuses(without);
-    setRunErrors(without);
-    setDismissed(without);
-  };
+  const dropRunState = useCallback(
+    (id: string) => {
+      submitTokensRef.current.delete(id);
+      const without = <T,>(m: Record<string, T>) => {
+        const next = {...m};
+        delete next[id];
+        return next;
+      };
+      updateRuns(without);
+      setStatuses(without);
+      setRunErrors(without);
+      setDismissed(without);
+    },
+    [updateRuns]
+  );
 
   const dismissError = useCallback((tabId: string) => {
     setRunErrors((e) => ({...e, [tabId]: null}));
