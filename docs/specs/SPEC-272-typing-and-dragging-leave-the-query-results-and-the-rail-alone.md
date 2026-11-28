@@ -104,7 +104,10 @@ time, never a delegate through a ref an effect sets.
 The editor/results split, its measurement of the column and the editor's re-layout live in one
 component beneath the workspace, `EditorSplitColumn`, which receives the editor and the results
 region as elements and is handed the editor's ref. A pointer move during the drag sets state in
-that component alone. Nothing outside it reads the split or the measurement today.
+that component alone. Nothing outside it reads the split or the measurement today. The component
+is not mounted below `tablet`, so a drag still in progress when the window crosses below it is
+dropped as an unmount drops one, and the split returns to the one last stored; accepted at build,
+like FR-003's reset of widths, and found by the diff review.
 
 #### Acceptance Criteria:
 

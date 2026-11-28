@@ -49,8 +49,10 @@ every tab to session storage.
 
 **Accepted costs.** Text typed in the last 300 ms before the browser is killed without a `pagehide`
 is not restored. Column widths reset when the window crosses below `tablet` and back, since the
-region holding them is not mounted there. Both are the spec author's trade-offs, not yet ruled on by
-Andrew, and each is reversible in a line.
+region holding them is not mounted there, and for the same reason a divider drag still in progress
+when the window crosses below `tablet` is dropped. None of the three has been ruled on by Andrew. The first two are
+the spec author's and reversible in a line; the third was found at build and would take reversing
+the divider's rule that a release after the tree is gone stores nothing.
 
 ## History
 

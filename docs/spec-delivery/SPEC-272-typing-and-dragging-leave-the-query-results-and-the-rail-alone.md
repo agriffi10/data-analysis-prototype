@@ -52,6 +52,8 @@ Before, a keystroke's cost followed the rows on screen; it now stays the same at
 | The mount flush declared before the set | the mount state was not in storage |
 | A write from `update`, outside the effects | an `openTab` after unmount left a timer |
 | The flush on unmount, on `pagehide`, on a username change | each case's stored text was the earlier one |
+| `handleStop` stopping the tab active at mount | Stop in the second tab: `stopQuery` not called with its execution |
+| `run` dropped from the mobile surface's memo | a phone start refused after the view drew: no "Query failed." |
 
 One variant no test can fail: a `canViewSourceFiles` delegating through a layout-effect ref, which
 FR-001 forbids. It would be stale only for a row already on screen when its connection changes,
@@ -67,6 +69,10 @@ child's render committed after the counter read. Both were replaced by the forms
 - `useTabRuns` and `useTableActions` set their latest-value refs in a layout effect. The spec says
   "a ref"; a passive effect was built first and failed an existing case: opening a saved query and
   pressing Run submitted into the previous tab, because the click landed before the passive effect.
+- A divider drag still in progress when the window crosses below `tablet` is dropped, as an
+  unmount drops one, and the split comes back as last stored. On `main` the drag outlived the
+  crossing. Accepted in FR-002; storing a drag on unmount would reverse the divider suite's rule
+  that a release after the tree is gone stores nothing.
 - The hook also flushes before storing a change made under a new username, which the spec did not
   name. A username change under a mounted hook is unreachable today, and without it the old user's
   last text would be lost.

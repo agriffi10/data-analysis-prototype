@@ -2130,6 +2130,31 @@ describe('QueryWorkspace', () => {
       expect(screen.queryByText(COLUMN_MISSING)).not.toBeInTheDocument();
     });
 
+    // Stop keeps its identity across renders and reads the active tab through a ref, so the tab
+    // it stops must be the one in front of the user now, not the one active when the page mounted.
+    it('stops the run in the tab the user switched to, not the tab active at mount', async () => {
+      queueRuns('q-B');
+      statusMap['q-B'] = {state: 'RUNNING'};
+      seedTabs({
+        version: 1,
+        tabs: [
+          {id: 'a', label: 'Query 1', sql: 'SELECT 1'},
+          {id: 'b', label: 'Query 2', sql: 'SELECT 2'}
+        ],
+        activeTabId: 'a',
+        nextQueryNumber: 3
+      });
+      const {user} = renderWorkspace();
+      await screen.findByLabelText('SQL editor');
+      await user.click(screen.getByRole('tab', {name: /Query 2/}));
+      await user.click(screen.getByRole('button', {name: 'Run statement'}));
+
+      await user.click(await screen.findByRole('button', {name: 'Stop the running query'}));
+
+      expect(mockStopQuery).toHaveBeenCalledWith('q-B');
+      expect(mockStopQuery).toHaveBeenCalledTimes(1);
+    });
+
     it('says why a Stop was refused, in the code’s wording, and leaves the run going', async () => {
       queueRuns('q-1');
       statusMap['q-1'] = {state: 'RUNNING'};
