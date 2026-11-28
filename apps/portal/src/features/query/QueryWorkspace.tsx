@@ -1,10 +1,9 @@
-import {Suspense, lazy, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {Suspense, lazy, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react';
 import {useLocation, useNavigate} from '../../lib/navigation';
 import {useAuth} from '../auth';
 import {useQueryResults} from '../catalog/useQueryResults';
 import {useResultsPageSize} from './useResultsPageSize';
 import {useResultRowCount} from '../catalog/useResultRowCount';
-import {useColumnWidths} from '../catalog/useColumnWidths';
 import {useQueryHistory} from './useQueryHistory';
 import {useQueryTabs} from './useQueryTabs';
 import {useTabRuns} from './useTabRuns';
@@ -14,8 +13,7 @@ import {sqlDdlIdentifier, sqlIdentifier} from '../../lib/sql';
 import {useMobileQuerySurface} from './useMobileQuerySurface';
 import {useSaveResults} from '../catalog/useSaveResults';
 import {useTableActions} from './useTableActions';
-import {useEditorSplit} from './useEditorSplit';
-import {EditorSplitDivider} from './EditorSplitDivider';
+import {EditorSplitColumn} from './EditorSplitColumn';
 import {useSavedQueryFlow} from './useSavedQueryFlow';
 import {useRefreshLink} from './useRefreshLink';
 import {useConnections} from '../connections/useConnections';
@@ -116,25 +114,6 @@ export function QueryWorkspace() {
   const tabs = useQueryTabs(username);
   const {activeTab, activeTabId} = tabs;
 
-  // The editor+results column is measured (ResizeObserver, guarded for
-  // environments without one) and the hook derives the editor pane's clamped
-  // pixel height from the dragged fraction.
-  const layoutColumnRef = useRef<HTMLDivElement>(null);
-  const [layoutColumnHeight, setLayoutColumnHeight] = useState(0);
-  useLayoutEffect(() => {
-    const el = layoutColumnRef.current;
-    if (!el) return;
-    setLayoutColumnHeight(el.clientHeight);
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setLayoutColumnHeight(el.clientHeight));
-    observer.observe(el);
-    return () => observer.disconnect();
-    // The column only exists above `tablet`, so a session that starts narrow and
-    // widens has to re-measure — a mount-only effect finds no element, returns,
-    // and leaves the split permanently unmeasured with no way to move it.
-  }, [isMobile]);
-  const split = useEditorSplit(username || null, layoutColumnHeight);
-
   // Drawers are mutually exclusive: opening one closes the other.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
@@ -155,11 +134,6 @@ export function QueryWorkspace() {
   const [createViewOpen, setCreateViewOpen] = useState(false);
   const [createViewTarget, setCreateViewTarget] = useState({database: '', body: ''});
   const editorRef = useRef<SqlEditorHandle>(null);
-  // Monaco carries its own automatic layout, which reacts a frame late; a drag
-  // is continuous, so re-measure it as the pane height lands instead.
-  useEffect(() => {
-    editorRef.current?.layout();
-  }, [split.editorHeight]);
   // The list fields feed the mobile browse-first home; the
   // desktop drawer subscribes to the same cache key, so this adds no fetch.
   const {history, isLoading: historyLoading, error: historyError, appendEntry} = useQueryHistory(username || null);
@@ -344,12 +318,6 @@ export function QueryWorkspace() {
   const pagerTotal = hasResultSet ? results.totalRowCount : null;
   const shownTotal =
     pagerTotal ?? (rowCount.total !== null && rowCount.total >= results.loadedRowCount ? rowCount.total : null);
-
-  // Result-column widths, keyed by execution id. Lives here (not in
-  // QueryResultsTable, which unmounts when the active tab has no results) so a
-  // user's resizes survive Prev/Next AND query/result-tab switches; a new query
-  // (new execution id) starts from defaults.
-  const colWidths = useColumnWidths(displayExecutionId, results.columns.length);
 
   // The statements Run Statement runs and Create view wraps — the selection, else the statement
   // under the cursor, else the sole statement. While the editor is lazy-loading there is no handle
@@ -722,16 +690,12 @@ export function QueryWorkspace() {
                 onRunScript={handleRunScript}
               />
 
-              {/* the measured editor+results column, and exactly three flex
-              children: the editor pane at the split's clamped height, the
-              divider, and the results region taking the remainder and
-              scrolling internally. */}
-              <div
-                ref={layoutColumnRef}
-                className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <div
-                  className="flex-none"
-                  style={{height: split.editorHeight}}>
+              {/* The measured editor+results column: the editor pane at the split's
+              clamped height, the divider, and the results region taking the rest. */}
+              <EditorSplitColumn
+                username={username || null}
+                editorRef={editorRef}
+                editor={
                   <Suspense
                     fallback={
                       <div className="flex h-full items-center justify-center bg-surface-2 text-sm text-text-3">
@@ -750,14 +714,8 @@ export function QueryWorkspace() {
                       completionSchemas={completionSchemas}
                     />
                   </Suspense>
-                </div>
-
-                <EditorSplitDivider
-                  {...split.dividerProps}
-                  onStep={split.step}
-                />
-
-                <div className="flex min-h-0 flex-1 flex-col">
+                }
+                results={
                   <QueryResultsRegion
                     run={activeRun}
                     status={displayStatus}
@@ -772,7 +730,6 @@ export function QueryWorkspace() {
                     countingRows={rowCount.isCounting}
                     results={results}
                     pageSize={resultsPageSize}
-                    colWidths={colWidths}
                     showResultTabs={showResultTabs}
                     showError={showError}
                     errorMessage={errorMessage}
@@ -786,8 +743,8 @@ export function QueryWorkspace() {
                     onSaveResults={saveResults.openDialog}
                     explore={explore}
                   />
-                </div>
-              </div>
+                }
+              />
             </div>
           </>
         )}
