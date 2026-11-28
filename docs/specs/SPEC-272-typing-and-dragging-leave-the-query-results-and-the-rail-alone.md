@@ -3,7 +3,7 @@ type: Spec
 id: SPEC-272
 title: "Typing and Dragging Leave the Query Results and the Rail Alone"
 description: "Narrows what a keystroke, a divider drag and a column drag cost in the Query workspace, so none of them re-renders the result rows or the schema rail; coalesces the tabs' session storage writes; and keeps the runs context stable."
-spec_status: Draft
+spec_status: Completed
 depends_on: []
 arc: render-scope
 arc_order: 2
