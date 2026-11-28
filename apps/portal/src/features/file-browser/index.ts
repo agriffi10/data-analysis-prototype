@@ -30,7 +30,7 @@ export type {FileOpItemResult, FileOpOutcome, InFlightOperation} from './fileOps
 export {UploadList} from './UploadList';
 export {UploadsAtRiskNotice} from './UploadsAtRiskNotice';
 export {UnloadGuard} from './UnloadGuard';
-export {useUploadQueue} from './uploadQueueContext';
+export {useUploadActions, useUploadItems, useUploadQueue} from './uploadQueueContext';
 export type {UploadQueueContextValue, UploadDestination} from './uploadQueueContext';
 export type {UploadItem, UploadStatus} from './upload.types';
 export {UPLOAD_CONCURRENCY} from './upload.types';

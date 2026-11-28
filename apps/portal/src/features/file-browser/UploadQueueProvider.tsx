@@ -1,26 +1,33 @@
-import {useCallback, useEffect, useMemo, useReducer, useRef, type ReactNode} from 'react';
+import {useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {invalidateListing} from './invalidateListing';
 import {toUserText} from '../../lib/errorMessages';
 import {uploadFile} from './fileBrowser.service';
 import {maxUploadBytes} from './uploadLimits';
-import {UPLOAD_CONCURRENCY, type UploadItem} from './upload.types';
+import {UPLOAD_CONCURRENCY, UPLOAD_LISTING_REFRESH_MS, UPLOAD_PROGRESS_FLUSH_MS, type UploadItem} from './upload.types';
+import {createProgressCoalescer, createRefreshCoalescer} from './uploadCoalescing';
 import {
-  UploadQueueContext,
+  UploadActionsContext,
+  UploadItemsContext,
   uploadQueueReducer,
   initialUploadQueueState,
   keyPrefix,
   type NewUploadEntry,
   type UploadDestination,
-  type UploadQueueContextValue
+  type UploadQueueActions
 } from './uploadQueueContext';
 
 /**
  * Drives the upload queue. The
  * pure reducer (uploadQueueContext) owns the item list; this provider runs the
  * side effects — a concurrency gate that starts queued items via the uploader's
- * `uploadFile`, wires progress + cancel, and invalidates the listing as each
- * upload finishes.
+ * `uploadFile`, wires progress + cancel, and refreshes the listing as uploads
+ * finish.
+ *
+ * Progress arrives many times a second and a burst of small files finishes many times a second,
+ * so both are merged before they reach React or the listing (`uploadCoalescing.ts`). The actions
+ * and the items are provided separately, so the Files page, which only enqueues, does not render
+ * as an upload progresses.
  *
  * The provider is mounted once at the authenticated app shell (ProtectedLayout),
  * so the queue is SESSION-scoped: uploads keep running across folder navigation,
@@ -50,6 +57,16 @@ export function UploadQueueProvider({children}: {children: ReactNode}) {
   const controllers = useRef<Map<string, AbortController>>(new Map());
   const launched = useRef<Set<string>>(new Set());
 
+  const [progress] = useState(() =>
+    createProgressCoalescer((updates) => dispatch({type: 'progress', updates}), UPLOAD_PROGRESS_FLUSH_MS)
+  );
+  const [listing] = useState(() =>
+    createRefreshCoalescer(
+      (bucket, prefix) => void invalidateListing(queryClient, bucket, prefix),
+      UPLOAD_LISTING_REFRESH_MS
+    )
+  );
+
   const launch = useCallback(
     async (item: UploadItem) => {
       const controller = new AbortController();
@@ -62,18 +79,21 @@ export function UploadQueueProvider({children}: {children: ReactNode}) {
         body: item.file,
         contentType: item.file.type || 'application/octet-stream',
         overwrite: item.overwrite,
-        onProgress: (loaded, total) => dispatch({type: 'progress', id: item.id, loaded, total}),
+        onProgress: (loaded, total) => progress.report(item.id, loaded, total),
         signal: controller.signal
       });
 
       controllers.current.delete(item.id);
       launched.current.delete(item.id);
+      // The attempt is over, so a report still held for it must never be shown: a retry would
+      // open on the previous attempt's figures.
+      progress.settle(item.id);
 
       if (result.success) {
         dispatch({type: 'succeed', id: item.id});
-        // Invalidate the destination folder so the finished file appears there,
+        // Refresh the destination folder so the finished file appears there,
         // whether or not the user is still viewing it.
-        await invalidateListing(queryClient, item.bucket, keyPrefix(item.key));
+        listing.refresh(item.bucket, keyPrefix(item.key));
       } else if (result.error.code === 'Cancelled') {
         dispatch({type: 'cancelled', id: item.id});
       } else if (result.error.code === 'Collision') {
@@ -84,7 +104,7 @@ export function UploadQueueProvider({children}: {children: ReactNode}) {
         dispatch({type: 'fail', id: item.id, error: toUserText(result.error)});
       }
     },
-    [queryClient]
+    [progress, listing]
   );
 
   // Concurrency gate: whenever the queue changes, fill open slots with the next
@@ -118,6 +138,16 @@ export function UploadQueueProvider({children}: {children: ReactNode}) {
       for (const controller of map.values()) controller.abort();
     };
   }, []);
+
+  // Leave no timer behind, and refresh any folder whose refresh was still waiting: its listing
+  // would otherwise go on showing the folder without a file that did finish.
+  useEffect(
+    () => () => {
+      progress.stop();
+      listing.stop();
+    },
+    [progress, listing]
+  );
 
   const enqueue = useCallback((files: File[], dest: UploadDestination) => {
     const entries: NewUploadEntry[] = files.map((file) => {
@@ -155,18 +185,14 @@ export function UploadQueueProvider({children}: {children: ReactNode}) {
   const resolveRename = useCallback((id: string, newName: string) => dispatch({type: 'retryRename', id, newName}), []);
   const clearFinished = useCallback(() => dispatch({type: 'clearFinished'}), []);
 
-  const value = useMemo<UploadQueueContextValue>(
-    () => ({
-      items: state.items,
-      enqueue,
-      cancel,
-      dismiss,
-      resolveOverwrite,
-      resolveRename,
-      clearFinished
-    }),
-    [state.items, enqueue, cancel, dismiss, resolveOverwrite, resolveRename, clearFinished]
+  const actions = useMemo<UploadQueueActions>(
+    () => ({enqueue, cancel, dismiss, resolveOverwrite, resolveRename, clearFinished}),
+    [enqueue, cancel, dismiss, resolveOverwrite, resolveRename, clearFinished]
   );
 
-  return <UploadQueueContext.Provider value={value}>{children}</UploadQueueContext.Provider>;
+  return (
+    <UploadActionsContext value={actions}>
+      <UploadItemsContext value={state.items}>{children}</UploadItemsContext>
+    </UploadActionsContext>
+  );
 }

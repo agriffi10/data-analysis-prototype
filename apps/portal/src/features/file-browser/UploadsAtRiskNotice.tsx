@@ -1,4 +1,4 @@
-import {useUploadQueue} from './uploadQueueContext';
+import {useUploadItems} from './uploadQueueContext';
 import {TERMINAL_STATUSES} from './upload.types';
 
 /**
@@ -14,7 +14,7 @@ import {TERMINAL_STATUSES} from './upload.types';
  * <ErrorBoundary notice={<UploadsAtRiskNotice />}>{children}</ErrorBoundary>
  */
 export function UploadsAtRiskNotice() {
-  const {items} = useUploadQueue();
+  const items = useUploadItems();
   const pending = items.filter((item) => !TERMINAL_STATUSES.has(item.status)).length;
   if (pending === 0) return null;
 

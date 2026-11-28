@@ -13,7 +13,7 @@ import {buildBreadcrumbs, isAtRoot, parentPrefix} from './fileBrowser.paths';
 import {UploadDropzone} from './UploadDropzone';
 import {UploadDrawer} from './UploadDrawer';
 import {UploadList} from './UploadList';
-import {useUploadQueue} from './uploadQueueContext';
+import {useUploadActions} from './uploadQueueContext';
 import {CreateFolderDialog} from './CreateFolderDialog';
 import {CollisionPrompt} from './CollisionPrompt';
 import {MobileActionBar} from '../../components/MobileActionBar';
@@ -161,7 +161,7 @@ function FileBrowserContent({
   } = useCreateFolder(bucket, currentPrefix);
   // Multi-file upload queue — enqueue from the dropzone; progress,
   // cancel, and per-file collisions now live in the in-drawer UploadList.
-  const {enqueue} = useUploadQueue();
+  const {enqueue} = useUploadActions();
   // Multi-select + delete. Selection comes from the surrounding
   // SelectionProvider; delete is only offered in the authenticated, writable flow
   // (a username is required for the marker guard).
