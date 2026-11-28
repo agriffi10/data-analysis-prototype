@@ -7,7 +7,20 @@ import {logBackgroundFailure, toUserText} from '../../lib/errorMessages';
 import {spaceBuckets} from '../../lib/userSpace';
 import {dataQualityKeys} from './dataQualityKeys';
 import {getRunsIndex} from './dataQualityRuns.service';
+import {limitConcurrency} from '../../lib/limitConcurrency';
+import {DATA_QUALITY_INDEX_CONCURRENCY} from './dataQuality.constants';
 import type {DataQualityRunSummary} from './dataQuality.types';
+
+/**
+ * The one gate every space's index read passes.
+ *
+ * At module scope, not one per run of the query: **Refresh** pressed while a list already on
+ * screen is being re-read starts a second run, and the first run's reads are not stopped, so a
+ * gate per run would allow twice the limit. (During the first load there is one run: with no data
+ * yet, TanStack joins the running read rather than starting another.) It holds nothing but the reads in flight and those waiting, and TanStack starts no
+ * fetch while rendering on the server, so no request shares it.
+ */
+const indexReads = limitConcurrency(DATA_QUALITY_INDEX_CONCURRENCY);
 
 /** A space to read an index from: its name and the bucket that holds it. */
 export type RunsSource = {space: string; bucket: string};
@@ -59,7 +72,7 @@ export type UseDataQualityRunsResult = {
  * before showing anything makes the common case (one personal space, no shared ones)
  * strictly worse for no gain.
  *
- * ONE UNREADABLE SPACE NEVER BLANKS THE PAGE. Indexes are fetched in parallel and settled
+ * ONE UNREADABLE SPACE NEVER BLANKS THE PAGE. Indexes are fetched a few at a time and settled
  * independently: a space that was deleted, or whose membership changed since the
  * connections list was cached, is skipped with a warning. The query only fails when EVERY
  * source failed — i.e. when there is genuinely nothing to show and silence would be a lie.
@@ -88,7 +101,10 @@ export function useDataQualityRuns(): UseDataQualityRunsResult {
     enabled: !connectionsLoading && sources.length > 0,
     queryFn: async (): Promise<{runs: DataQualityRunSummary[]; unreachable: {label: string; shared: boolean}[]}> => {
       const settled = await Promise.all(
-        sources.map(async (source) => ({source, result: await getRunsIndex(source.bucket, source.space)}))
+        sources.map(async (source) => ({
+          source,
+          result: await indexReads(() => getRunsIndex(source.bucket, source.space))
+        }))
       );
 
       const failed = settled.filter(({result}) => !result.success);

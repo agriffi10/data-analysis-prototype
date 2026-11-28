@@ -3,7 +3,7 @@ type: Spec
 id: SPEC-274
 title: "Reads That Fan Out Across Spaces Are Bounded"
 description: "Bounds the reads the portal starts once per space: opening Query no longer starts a schema read for every database at the same moment, autocomplete's copy of a schema is re-read every five minutes rather than every thirty seconds, and the data-quality list reads at most four spaces' indexes at once."
-spec_status: Draft
+spec_status: Completed
 depends_on: []
 arc: render-scope
 arc_order: 4
