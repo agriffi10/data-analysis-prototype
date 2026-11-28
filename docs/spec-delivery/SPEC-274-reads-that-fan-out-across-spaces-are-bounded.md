@@ -41,6 +41,12 @@ A schema read is a `getDatabase` then a `listTables`, so 24 reads is every datab
 case (`CREATE TABLE alice.fresh` two minutes after loading) passed before and after: one re-read, the
 new table offered, the catalog listener told.
 
+**What a queued read costs**, both accepted by the spec's Out of Scope, since nothing cancels a
+read waiting for its place: Refresh's run waits behind every read of the run it replaced, running or
+queued, whose answers are thrown away; and `invalidateSchema` tells its listeners (the Data Explorer's
+eviction) only once its re-read has landed, which during Query's first load is behind the queue.
+The listeners stay after the re-read on purpose: the Explorer draws a table's headers from it.
+
 ### Deliberate deviations
 
 - **FR-004's Refresh case returns to the page before pressing Refresh.** A Refresh during the first
