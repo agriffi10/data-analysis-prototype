@@ -1,7 +1,8 @@
 # Completed Spec — SPEC-274: Reads That Fan Out Across Spaces Are Bounded
 
-One PR. Before measured at `58cc3a8ae` (the harness and suites, production code as at `8970ffd49`);
-after at `8119dbc65`, the fix.
+One PR, #1053. Before: this PR's suites against the production code at `938891ca5`, the `main` it
+branched from (measured before any production change, on the code as at `8970ffd49`, which
+`938891ca5` leaves untouched in every file measured). After: #1053's merge.
 
 ## What was completed?
 
@@ -28,7 +29,7 @@ after at `8119dbc65`, the fix.
 
 Twelve usable databases, or twelve spaces, every read held until the test answers it.
 
-| Measurement | Before (`58cc3a8ae`) | After (`8119dbc65`) |
+| Measurement | Before (`938891ca5`) | After (#1053) |
 |---|---|---|
 | Schema reads in flight on opening Query | 12 | 4 |
 | In flight just after two schema reads failed | 10 | 4 |
