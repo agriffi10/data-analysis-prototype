@@ -96,6 +96,11 @@ function seedFullStrip() {
   });
 }
 
+/**
+ * The tabs as stored. Read only after the workspace has unmounted, which writes what its coalesced
+ * writer still holds: read while a write is pending, a tab that was opened reads as missing, and a
+ * tab that should not have been opened reads as absent whether or not it was.
+ */
 function persistedTabs(): QueryTabsState {
   return JSON.parse(sessionStorage.getItem(`${QUERY_TABS_STORAGE_PREFIX}alice`) ?? '{}') as QueryTabsState;
 }
@@ -155,11 +160,12 @@ describe('a statement handed over from the Data Explorer', () => {
     window.innerWidth = 390;
     seedSingle('SELECT 1;');
 
-    render(HANDOFF);
+    const {unmount} = render(HANDOFF);
 
     expect(await screen.findByRole('heading', {name: 'orders'})).toBeInTheDocument();
     expect(shownStatement()).toBeInTheDocument();
-    await waitFor(() => expect(persistedTabs().tabs.map((tab) => tab.label)).toEqual(['Query 1', 'orders']));
+    unmount();
+    expect(persistedTabs().tabs.map((tab) => tab.label)).toEqual(['Query 1', 'orders']);
     const opened = persistedTabs().tabs[1];
     expect(persistedTabs().activeTabId).toBe(opened.id);
     expect(opened.sql).toBe(SQL);
@@ -170,13 +176,14 @@ describe('a statement handed over from the Data Explorer', () => {
     window.innerWidth = 390;
     seedFullStrip();
 
-    const {location} = render(HANDOFF);
+    const {location, unmount} = render(HANDOFF);
 
     expect(await screen.findByRole('heading', {name: 'orders'})).toBeInTheDocument();
     expect(shownStatement()).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(persistedTabs().tabs).toHaveLength(QUERY_TABS_MAX);
     await waitFor(() => expect(location().state).toEqual(null));
+    unmount();
+    expect(persistedTabs().tabs).toHaveLength(QUERY_TABS_MAX);
   });
 });
 

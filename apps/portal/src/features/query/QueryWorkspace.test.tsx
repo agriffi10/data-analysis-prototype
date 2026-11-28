@@ -8,6 +8,7 @@ import {
   editor,
   fail,
   installWorkspaceMocks,
+  LocationProbe,
   mockAppend,
   mockCopyObject,
   mockDeleteSaved,
@@ -941,6 +942,49 @@ describe('QueryWorkspace', () => {
       expect(screen.getByLabelText('probe-location')).toHaveTextContent(
         '/files?space=teamspace&prefix=teamspace%2Fsales%2F'
       );
+    });
+
+    // The rail is memoised and keeps its actions across a keystroke, so this is what proves
+    // `canViewSourceFiles` still follows the connections: the space arrives after the rail drew.
+    it('offers View source files for a space that arrives after the rail drew, without remounting the rail', async () => {
+      let arrive: (value: Awaited<ReturnType<typeof readSharedConnectionsCache>>) => void = () => undefined;
+      mockReadCache.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+      vi.mocked(listTables).mockImplementation(async (database: string) =>
+        database === 'teamspace'
+          ? ok([{name: 'team_sales', location: 's3://shared-bucket/teamspace/sales/', columns: []}])
+          : ok([salesTable])
+      );
+      const {user} = renderWorkspace();
+      await user.click(await screen.findByRole('button', {name: 'sales_2026'}));
+      expect(screen.getByText('region')).toBeInTheDocument();
+
+      await act(async () =>
+        arrive(ok({version: 1, connections: [{name: 'teamspace', role: 'member', status: 'active'}]}))
+      );
+      await user.click(await screen.findByRole('button', {name: /teamspace/}));
+      await openTableMenu(user, 'team_sales');
+      await user.click(await screen.findByRole('menuitem', {name: 'View source files'}));
+
+      expect(screen.getByLabelText('probe-location')).toHaveTextContent(
+        '/files?space=teamspace&prefix=teamspace%2Fsales%2F'
+      );
+      // Still expanded: the rail was rendered again, not mounted again.
+      expect(screen.getByText('region')).toBeInTheDocument();
+    });
+
+    it('a rail action counts the tabs opened since the rail drew: View data at the cap raises the limit', async () => {
+      seedSingle('SELECT 1');
+      const {user} = renderWorkspace();
+      await screen.findByRole('button', {name: 'sales_2026'});
+      for (let i = 1; i < QUERY_TABS_MAX; i += 1) await user.click(screen.getByRole('button', {name: 'New query tab'}));
+      expect(screen.getAllByRole('tab')).toHaveLength(QUERY_TABS_MAX);
+
+      await openTableMenu(user, 'sales_2026');
+      await user.click(await screen.findByRole('menuitem', {name: 'View data'}));
+
+      expect(await screen.findByRole('alertdialog', {name: /query tab limit reached/i})).toBeInTheDocument();
+      expect(screen.getAllByRole('tab')).toHaveLength(QUERY_TABS_MAX);
+      expect(mockRunQuery).not.toHaveBeenCalled();
     });
 
     it('View data opens a "{table}" tab and auto-runs a fully-qualified unbounded SELECT * (no LIMIT) [SPEC-105]', async () => {
@@ -2594,8 +2638,8 @@ describe('QueryWorkspace', () => {
       });
       // A client with a REAL gcTime, deliberately, and the mechanism is worth stating precisely
       // because the obvious reading is wrong. It is NOT the table unmounting: `useQueryResults`
-      // and `useColumnWidths` both live at the workspace level, above that boundary, exactly so
-      // they survive. What happens is that switching tabs sends `displayExecutionId` to null, so
+      // lives in the workspace and `useColumnWidths` in the results region, both above that
+      // boundary, exactly so they survive. What happens is that switching tabs sends `displayExecutionId` to null, so
       // the results query KEY changes and `q-1` is left with no observer — which the harness's
       // `gcTime: 0` evicts instantly. Coming back re-fetches cold, `columns.length` is 0 for a
       // beat, and `useColumnWidths` re-seeds to defaults.
@@ -2628,6 +2672,38 @@ describe('QueryWorkspace', () => {
       await user.click(screen.getByRole('tab', {name: /Query 1/}));
 
       expect(regionWidth()).toBe(widened);
+    });
+
+    // Accepted, not wished for: below `tablet` there is no table, and the region holding the widths
+    // is not mounted there, so a crossing down and back starts the columns from their defaults.
+    it('starts the columns from their defaults after the window crosses below tablet and back', async () => {
+      seedSingle('SELECT 1');
+      const queryClient = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: 0}}});
+      const {user, container, rerender} = renderWorkspace(undefined, {queryClient});
+      await runOnce(user);
+      await screen.findByText('us-east');
+      const regionWidth = () => (container.querySelectorAll('colgroup col')[1] as HTMLElement).style.width;
+      const before = regionWidth();
+      screen.getByRole('separator', {name: 'Resize column region'}).focus();
+      await user.keyboard('{ArrowRight}{ArrowRight}');
+      expect(regionWidth()).not.toBe(before);
+      const tree = (
+        <>
+          <QueryRunsProvider username="alice">
+            <QueryWorkspace />
+          </QueryRunsProvider>
+          <LocationProbe />
+        </>
+      );
+
+      window.innerWidth = 390;
+      rerender(tree);
+      expect(screen.queryByRole('separator', {name: 'Resize column region'})).not.toBeInTheDocument();
+      window.innerWidth = 1024;
+      rerender(tree);
+
+      expect(await screen.findByText('us-east')).toBeInTheDocument();
+      expect(regionWidth()).toBe(before);
     });
   });
 });

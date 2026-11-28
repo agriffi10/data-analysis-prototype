@@ -2,8 +2,9 @@ import {QueryWorkspace} from './QueryWorkspace';
 import {QueryRunsProvider} from './QueryRunsProvider';
 import {authenticated} from '../../test/authFixtures';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {useState, type ReactNode} from 'react';
 import {fireEvent, screen} from '@testing-library/react';
-import {QUERY_RESULTS_PAGE_SIZE_STORAGE_PREFIX} from './query.constants';
+import {QUERY_RESULTS_PAGE_SIZE_STORAGE_PREFIX, QUERY_TABS_STORAGE_PREFIX} from './query.constants';
 import {
   editor,
   installWorkspaceMocks,
@@ -63,31 +64,39 @@ vi.mock('../table-builder/tableBuild.service', async (importOriginal) => ({
   enqueueTableRefresh: vi.fn()
 }));
 
-const ROWS = Number(process.env.RENDER_SCOPE_ROWS ?? 200);
 const COLUMNS = 10;
-const report = (label: string, value: unknown) =>
-  process.env.RENDER_SCOPE_REPORT && console.log(`RENDER_SCOPE ${label} ${JSON.stringify(value)}`);
+const TABS_KEY = `${QUERY_TABS_STORAGE_PREFIX}alice`;
 
+/**
+ * What one gesture costs the Query workspace, counted rather than timed.
+ *
+ * Each case puts a result on screen at rows per page 1,000, settles, resets the counter and makes
+ * one gesture. A zero is also what a misspelled name or a gesture that did nothing reports, so each
+ * case reads its counts through `count()`, which refuses an unknown name, and asserts the
+ * gesture's visible effect and a component the gesture must render beside every zero.
+ */
 describe('QueryWorkspace — what a gesture re-renders', () => {
   beforeEach(installWorkspaceMocks);
   afterEach(resetViewport);
 
+  // jsdom lays nothing out, so the column the split divides would measure zero and the divider
+  // could not move.
   let heights: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     heights = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(1000);
   });
   afterEach(() => heights.mockRestore());
 
-  async function renderWithResult() {
+  async function renderWithResult(rows: number, sql = 'SELECT 1') {
     sessionStorage.setItem(`${QUERY_RESULTS_PAGE_SIZE_STORAGE_PREFIX}alice`, '1000');
     mockGetResults.mockResolvedValue(
       ok({
         columns: Array.from({length: COLUMNS}, (_, c) => ({name: `c${c}`, type: 'string'})),
-        rows: Array.from({length: ROWS}, (_, r) => Array.from({length: COLUMNS}, (_, c) => `r${r}c${c}`)),
+        rows: Array.from({length: rows}, (_, r) => Array.from({length: COLUMNS}, (_, c) => `r${r}c${c}`)),
         nextToken: undefined
       })
     );
-    seedSingle('SELECT 1');
+    seedSingle(sql);
     const counter = createRenderCounter();
     const rendered = renderWithProviders(
       <counter.Probe>
@@ -99,32 +108,107 @@ describe('QueryWorkspace — what a gesture re-renders', () => {
     );
     await screen.findByRole('button', {name: 'sales_2026'});
     await rendered.user.click(screen.getByRole('button', {name: 'Run statement'}));
-    await screen.findByText(`r${ROWS - 1}c0`, undefined, {timeout: 20_000});
+    await screen.findByText(`r${rows - 1}c0`, undefined, {timeout: 20_000});
     return {...rendered, counter};
   }
 
-  it('measures one keystroke, one divider move and one column-resize move', {timeout: 60_000}, async () => {
-    const {counter} = await renderWithResult();
-    const writes = vi.spyOn(Storage.prototype, 'setItem');
+  it(
+    'renders neither the rows nor the rail on a keystroke, and walks as much of a 20-row page as of a 200-row one',
+    {timeout: 60_000},
+    async () => {
+      const walked: number[] = [];
+      for (const rows of [20, 200]) {
+        const {counter, unmount} = await renderWithResult(rows, 'S');
+        const writes = vi.spyOn(Storage.prototype, 'setItem');
+        counter.reset();
 
-    counter.reset();
-    writes.mockClear();
-    fireEvent.change(editor(), {target: {value: 'SELECT 12'}});
-    report('query.keystroke', {...counter.read(), storageWrites: writes.mock.calls.length});
+        fireEvent.change(editor(), {target: {value: ''}});
 
+        const tally = counter.read();
+        expect(screen.getByRole('button', {name: 'Run statement'})).toBeDisabled();
+        expect(tally.count('QueryToolbar')).toBe(1);
+        expect(tally.count('QueryResultRows')).toBe(0);
+        expect(tally.count('SchemaBrowser')).toBe(0);
+        expect(writes.mock.calls.filter(([key]) => key === TABS_KEY)).toHaveLength(0);
+        walked.push(tally.reconciled);
+        writes.mockRestore();
+        unmount();
+      }
+      expect(walked[0]).toBeGreaterThan(0);
+      expect(walked[1]).toBe(walked[0]);
+    }
+  );
+
+  it('renders the split and nothing either side of it on one divider move', {timeout: 60_000}, async () => {
+    const {counter} = await renderWithResult(200);
     const divider = screen.getByRole('separator', {name: 'Resize the editor and results'});
     fireEvent.pointerDown(divider, {clientY: 500});
     counter.reset();
-    fireEvent.pointerMove(window, {clientY: 600});
-    report('query.dividerMove', counter.read());
-    fireEvent.pointerUp(window);
 
+    fireEvent.pointerMove(window, {clientY: 600});
+
+    const tally = counter.read();
+    expect(divider).toHaveAttribute('aria-valuenow', '60');
+    expect(tally.count('EditorSplitColumn')).toBe(1);
+    expect(tally.count('QueryWorkspace')).toBe(0);
+    expect(tally.count('QueryResultRows')).toBe(0);
+    expect(tally.count('SchemaBrowser')).toBe(0);
+    fireEvent.pointerUp(window);
+  });
+
+  it('renders the table and no row on one column-resize move', {timeout: 60_000}, async () => {
+    const {counter, container} = await renderWithResult(200);
     const handle = screen.getByRole('separator', {name: 'Resize column c0'});
+    const width = () => (container.querySelectorAll('colgroup col')[1] as HTMLElement).style.width;
+    const before = Number.parseInt(width(), 10);
     fireEvent.pointerDown(handle, {clientX: 100, pointerId: 1});
     counter.reset();
+
     fireEvent.pointerMove(window, {clientX: 140, pointerId: 1});
-    report('query.columnResizeMove', counter.read());
+
+    const tally = counter.read();
+    expect(width()).toBe(`${before + 40}px`);
+    expect(tally.count('QueryResultsTable')).toBe(1);
+    expect(tally.count('QueryWorkspace')).toBe(0);
+    expect(tally.count('QueryResultRows')).toBe(0);
+    expect(tally.count('SchemaBrowser')).toBe(0);
     fireEvent.pointerUp(window, {pointerId: 1});
-    expect(true).toBe(true);
+  });
+
+  it('leaves the workspace alone when the shell above the runs renders and no run has changed', async () => {
+    // The shell holds state of its own and hands the workspace down as children, as the
+    // signed-in layout does.
+    function Shell({children}: {children: ReactNode}) {
+      const [renders, setRenders] = useState(0);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => setRenders((n) => n + 1)}>
+            Shell rendered {renders}
+          </button>
+          <QueryRunsProvider username="alice">{children}</QueryRunsProvider>
+        </>
+      );
+    }
+    seedSingle('SELECT 1');
+    const counter = createRenderCounter();
+    renderWithProviders(
+      <counter.Probe>
+        <Shell>
+          <QueryWorkspace />
+        </Shell>
+      </counter.Probe>,
+      {auth: authenticated('alice')}
+    );
+    await screen.findByRole('button', {name: 'sales_2026'});
+    counter.reset();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Shell rendered 0'}));
+
+    const tally = counter.read();
+    expect(screen.getByRole('button', {name: 'Shell rendered 1'})).toBeInTheDocument();
+    expect(tally.count('QueryRunsProvider')).toBe(1);
+    expect(tally.count('QueryWorkspace')).toBe(0);
   });
 });

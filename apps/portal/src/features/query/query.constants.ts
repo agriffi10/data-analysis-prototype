@@ -54,6 +54,13 @@ export const QUERY_DRAFT_STORAGE_PREFIX = 's3portal.query.draft.';
 export const QUERY_TABS_STORAGE_PREFIX = 's3portal.query.tabs.';
 
 /**
+ * How long a change to the query tabs waits before it is written to sessionStorage, counted from
+ * the first change not yet written. Typing writes once per this delay rather than once per
+ * keystroke; a page going away writes at once.
+ */
+export const TAB_PERSIST_DELAY_MS = 300;
+
+/**
  * Soft cap on open query tabs, enforced by a dialog: the `+` stays enabled,
  * but openTab refuses past this count and the caller shows the "close a tab
  * first" dialog.

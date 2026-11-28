@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {QUERY_TABS_MAX} from './query.constants';
+import {QUERY_TABS_MAX, TAB_PERSIST_DELAY_MS} from './query.constants';
+import {coalescedWrite} from '../../lib/coalescedWrite';
 import type {QueryTab, QueryTabsState} from './query.types';
 import type {SavedQueryLink} from '../saved-queries/savedQueries.types';
 import {readTabsState, writeTabsState, migrateDraftToTabs, initialTabsState} from './queryTabs';
@@ -33,7 +34,14 @@ export type UseQueryTabsResult = {
 /**
  * Owns the QueryTabsState + sessionStorage persistence. Seed order: restore
  * persisted tabs → else migrate a legacy single draft → else a fresh single
- * "Query 1". State is read once at mount and persisted on every change.
+ * "Query 1". State is read once at mount.
+ *
+ * The state the hook mounts with is written at once, so a fresh session's first tab keeps its id
+ * across a remount and a run in it is not dropped as an orphan. Every later change is written
+ * through a coalesced writer, `TAB_PERSIST_DELAY_MS` after the first unwritten one, and flushed on
+ * unmount and on the window's `pagehide`. Storing happens in effects, so an action landing after
+ * unmount (from an await that outlived the page) writes nothing and starts no timer. Text typed in
+ * the last delay before the browser is killed without a `pagehide` is not restored.
  *
  * `stateRef` is the synchronous source of truth — every write goes through `update`, from event
  * handlers and effects only, never render — so an open that lands after an await, from a closure
@@ -49,10 +57,29 @@ export function useQueryTabs(username: string): UseQueryTabsResult {
     setState(stateRef.current);
   }, []);
 
-  // Persist on change (writeTabsState no-ops for an empty/dev-unauth username).
+  // Each write goes to the username its change was made under; writeTabsState no-ops for an
+  // empty (dev, unauthenticated) one.
+  const [persist] = useState(() =>
+    coalescedWrite<{username: string; state: QueryTabsState}>(
+      (held) => writeTabsState(held.username, held.state),
+      TAB_PERSIST_DELAY_MS
+    )
+  );
+  const heldFor = useRef(username);
   useEffect(() => {
-    writeTabsState(username, state);
-  }, [username, state]);
+    if (heldFor.current !== username) persist.flush();
+    heldFor.current = username;
+    persist.set({username, state});
+  }, [persist, username, state]);
+  // Declared after the effect above, so on mount the state it held is written at once.
+  useEffect(() => {
+    persist.flush();
+    window.addEventListener('pagehide', persist.flush);
+    return () => {
+      window.removeEventListener('pagehide', persist.flush);
+      persist.flush();
+    };
+  }, [persist]);
 
   const activeTab = useMemo(
     () => state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0],
