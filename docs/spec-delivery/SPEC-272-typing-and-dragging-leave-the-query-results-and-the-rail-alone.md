@@ -53,6 +53,11 @@ Before, a keystroke's cost followed the rows on screen; it now stays the same at
 | A write from `update`, outside the effects | an `openTab` after unmount left a timer |
 | The flush on unmount, on `pagehide`, on a username change | each case's stored text was the earlier one |
 
+One variant no test can fail: a `canViewSourceFiles` delegating through a layout-effect ref, which
+FR-001 forbids. It would be stale only for a row already on screen when its connection changes,
+and none can be: a newly arrived space's rows render after the click that expands it, and the
+personal space is there from the first render. The code takes `useCallback` over `connections`.
+
 The split and widths mutations were first run in a form that went red for the wrong reason. The
 workspace at `99d0fa484` failed on `count()` refusing an unknown name. A setter called from a
 child's render committed after the counter read. Both were replaced by the forms above.

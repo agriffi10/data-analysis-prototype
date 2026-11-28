@@ -12,6 +12,7 @@ import {
 import {renderWithProviders} from '../../test/renderWithProviders';
 import {authenticated} from '../../test/authFixtures';
 import {withFakeTimers} from '../../test/fakeTimers';
+import {buildOpenSqlHandoff} from '../../lib/routeHandoff';
 import type {QueryTabsState} from './query.types';
 
 vi.mock('./SqlEditor', () => import('../../test/sqlEditorStub'));
@@ -111,6 +112,23 @@ describe('QueryWorkspace — when the tabs reach session storage', () => {
 
     expect(await screen.findByRole('tab', {name: /Query 2/})).toHaveAttribute('aria-selected', 'true');
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Query 1', 'Query 2']);
+  });
+
+  it('stores a tab a hand-off opens on the phone within the delay, as any other', async () => {
+    window.innerWidth = 390;
+    seedSingle('SELECT 1');
+
+    await withFakeTimers(async () => {
+      renderWorkspace({pathname: '/query', state: buildOpenSqlHandoff({sql: 'SELECT 2', label: 'orders'})});
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByRole('heading', {name: 'orders'})).toBeInTheDocument();
+      expect(stored()?.tabs.map((t) => t.label)).toEqual(['Query 1']);
+
+      await act(() => vi.advanceTimersByTimeAsync(TAB_PERSIST_DELAY_MS));
+    });
+
+    expect(stored()?.tabs.map((t) => t.label)).toEqual(['Query 1', 'orders']);
+    expect(stored()?.tabs[1].sql).toBe('SELECT 2');
   });
 
   it('keeps text typed inside the delay across an unmount, under StrictMode', async () => {
