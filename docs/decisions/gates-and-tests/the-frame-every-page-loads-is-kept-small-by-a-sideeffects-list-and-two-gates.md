@@ -91,14 +91,17 @@ modules the shell loads lazily when someone asks for them, today only the help g
 (`features/help/helpContent.ts`), which the header's panel loads the first time it opens. The check
 allows a lazy load of a named module from the boot or the frame and does not count it, and it
 refuses an entry the frame no longer loads, so the list cannot keep a name nothing needs. A raw
-`import()` brings a loader chunk of its own into the frame, measured at 258 bytes: its output lists
-no module and only the lazy load, and its one part's source is the chunk itself. A file of that
-shape loading only named modules is the bundler's glue and is skipped; any other part in it is
-counted, and a self-named part in any other file is refused as neither the portal's nor a package's.
-**The build cannot tell a load on a press from one fired as the shell mounts**, and the analysis
-names a lazy load by the module it loads, not the module making it, so it cannot say which module
-loads the guides either. The help feature's tests hold both: rendering the header asks the loader
-for nothing, and a sweep of `src/` finds only the loader and the Help page naming the module.
+`import()` brings a loader chunk of its own into the frame, a stub of a few hundred bytes: its
+output lists no module and only the lazy load, and its one part's source is the chunk itself. A file
+of that shape loading only named modules, with that part no larger than `LOADER_GLUE_MAX_BYTES`, is
+the bundler's glue and is skipped; any other part in it is judged like a part anywhere else, and a
+self-named part in any other file, or a larger one, is refused as neither the portal's nor a
+package's. **The build cannot tell a load on a press from one fired as the shell mounts**, and the
+analysis names a lazy load by the module it loads, not the module making it, so it cannot say which
+module loads the guides either. For the guides the help feature's tests hold it: rendering the header
+asks the loader for nothing, and a sweep of `src/` lets only the panel reach the loader (the panel,
+its hook and the loader are each named by one caller) and only the loader and the Help page name
+the module. A load fired from elsewhere in the shell fails that sweep, not the build.
 
 **What it does not hold.** A lazy load shared by several routes and not by all is not judged. A
 package the lists allow is not budgeted, so anything under `node_modules/next` passes at any size. A
@@ -122,7 +125,8 @@ chunk arrives, and what catches a chunk that fails to load.
   and the measure fell to 152,756, under the floor of 197,000, which was the floor doing its job.
   Both numbers were re-derived by the rule beside them: the budget from 275,000 to 178,000 and the
   floor from 197,000 to 127,000. The lazy-edge rule gained `FRAME_ON_DEMAND`, its stale-entry
-  finding, and the loader chunk's exception. No spec: one finding of the same review.
+  finding, and the loader chunk's exception, capped at `LOADER_GLUE_MAX_BYTES`. No spec: one
+  finding of the same review.
 
 ### 2026-11-27
 

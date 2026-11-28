@@ -154,11 +154,12 @@ describe('HelpPanel', () => {
     expect(callers).toEqual(['./visibleSections.ts']);
   });
 
-  it('is the only shipped module that loads the guides lazily, and the Help page the only one that imports them', () => {
+  it('lets only the panel reach the guides’ loader, and only the loader and the Help page name the guides', () => {
     // What every page loads is held by the build's frame check, and it allows the guides to be
     // loaded lazily from the shell. It cannot tell a load on the reader's press from one fired
-    // as the header mounts; the header tests below can, but only for a load through the
-    // service they count. So no other module may reach the guides by any import at all.
+    // as the shell mounts; the header tests below can, but only for the header and only through
+    // the service they count. So the chain from the panel to the module is the only one there
+    // is: anything else calling the loader, the hook or the panel, or naming the module, fails here.
     const sources = import.meta.glob('/src/**/*.{ts,tsx}', {query: '?raw', import: 'default', eager: true}) as Record<
       string,
       string
@@ -167,11 +168,28 @@ describe('HelpPanel', () => {
     expect(modules.length, 'the source sweep matched nothing').toBeGreaterThan(100);
 
     const reaching = modules
-      // Any specifier naming the module, static, re-exported or lazy; not a mention in prose.
-      .filter(([, source]) => /\b(?:from|import|require)\s*\(?\s*['"`][^'"`]*\bhelpContent\b/.test(source))
+      // Any specifier naming the module, static, re-exported or lazy, with block comments taken
+      // out first so `import(/* hint */ './helpContent')` is read too; not a mention in prose.
+      .filter(([, source]) =>
+        /\b(?:from|import|require)\s*\(?\s*['"`][^'"`]*\bhelpContent\b/.test(source.replace(/\/\*[\s\S]*?\*\//g, ''))
+      )
       .map(([path]) => path)
       .sort();
     expect(reaching).toEqual(['/src/features/help/HelpPage.tsx', '/src/features/help/help.service.ts']);
+    const naming = (name: string) =>
+      modules
+        .filter(([, source]) => new RegExp(`\\b${name}\\b`).test(source))
+        .map(([path]) => path)
+        .sort();
+    expect(naming('loadHelpSections')).toEqual([
+      '/src/features/help/help.service.ts',
+      '/src/features/help/useHelpContent.ts'
+    ]);
+    expect(naming('useHelpContent')).toEqual([
+      '/src/features/help/HelpPanel.tsx',
+      '/src/features/help/useHelpContent.ts'
+    ]);
+    expect(naming('HelpPanel')).toEqual(['/src/features/help/HelpLink.tsx', '/src/features/help/HelpPanel.tsx']);
     const service = sources['/src/features/help/help.service.ts'];
     expect(service).toMatch(/await import\('\.\/helpContent'\)/);
     expect(service).not.toMatch(/from '\.\/helpContent'/);

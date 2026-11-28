@@ -473,6 +473,12 @@ describe('the page gate’s frame check', () => {
       'every page lazily loads src/routes/DataQualityPage.tsx from the boot or the frame, where only src/AppFrame.tsx may be: that is a group of its own on every page, and nothing measures it (on /files)',
       "every page loads [client-fs]/_next/static/chunks/mixed-loader.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"
     ]);
+    // Glue is small: a self-named part over the cap is code nobody attributed, and refused.
+    const sized = (bytes) => ({parts: [[chunk('sized-loader.js'), bytes]], loaders: [ident(GUIDES)]});
+    expect(framed({files: {'frame.js': {}, 'sized-loader.js': sized(1_024)}, guides: false}).findings).toEqual([]);
+    expect(framed({files: {'frame.js': {}, 'sized-loader.js': sized(1_025)}, guides: false}).findings).toEqual([
+      "every page loads [client-fs]/_next/static/chunks/sized-loader.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"
+    ]);
     // A file that loads nothing is not glue either.
     expect(framed({files: {'frame.js': {}, 'stray.js': {parts: [[chunk('stray.js'), 258]]}}}).findings).toEqual([
       "every page loads [client-fs]/_next/static/chunks/stray.js, which is neither the portal's nor a package's; the shell is not known to need it, so an import in the boot's or the shell's graph reaches it (on /files)"

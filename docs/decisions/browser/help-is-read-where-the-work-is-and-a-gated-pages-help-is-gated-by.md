@@ -12,8 +12,8 @@ registry maps a route path to a section id, and that is **all** it maps: no flag
 by a test that sweeps its import list.
 
 **The header knows whether a route has help without the guides.** It is on every page, and reading
-every guide to answer one question put 83 KB of them in what every page loads (measured, and the
-gate's entry is `docs/decisions/gates-and-tests/` → *The frame every page loads*). A row's section is
+every guide to answer one question put all of them in what every page loads (measured; the figures
+are in the History of `docs/decisions/gates-and-tests/` → *The frame every page loads*). A row's section is
 visible exactly when the flags do not hide its id, because every row names a section the guides
 have, which a test asserts; so `resolveHelpSurface` answers from the registry and `hiddenHelpIds`,
 and a test derives the same answer from the guides under every combination of flags. The guides

@@ -345,11 +345,20 @@ export const FRAME_FEATURES = [
  * help guides, which the header's panel loads the first time it opens.
  *
  * The build cannot tell a load on a press from one fired as the shell mounts, so naming a module
- * here trusts that it is loaded on demand; the help feature's tests hold that for the guides.
+ * here trusts that it is loaded on demand. For the guides the help feature's tests hold it: the
+ * header loads nothing as it renders, and only the panel may reach the loader.
  * An entry the frame does not load lazily is a finding, so the list cannot keep a name the build
  * no longer needs.
  */
 export const FRAME_ON_DEMAND = ['src/features/help/helpContent.ts'];
+
+/**
+ * The most a loader chunk's own part may be and still be skipped as the bundler's glue. A loader
+ * stub is a few hundred bytes of generated code naming the chunks it fetches; a kilobyte leaves it
+ * room to name a few more, and anything larger is code the analysis could not attribute, which is
+ * refused like any other part that is neither the portal's nor a package's.
+ */
+export const LOADER_GLUE_MAX_BYTES = 1_024;
 
 /** The own modules every route's hydration may load lazily: the boot, and the page for an address no route serves. */
 const EVERY_ROUTE_LOADS = [BOOT, `${WORKSPACE}src/routes/NotFoundPage.tsx`];
@@ -385,7 +394,8 @@ function frameOrigin(source) {
  * only the frame itself and what `FRAME_ON_DEMAND` names, and from every route's hydration only
  * the boot and the not-found page. A raw `import()` brings a loader chunk of its own into the
  * frame, holding no module and one part whose source is the chunk itself; one that loads only
- * what `FRAME_ON_DEMAND` names is the bundler's glue and is neither counted nor refused.
+ * what `FRAME_ON_DEMAND` names, with that part no larger than `LOADER_GLUE_MAX_BYTES`, is the
+ * bundler's glue and is neither counted nor refused.
  * Anything else is a finding at any size, and it names the module, not the group.
  *
  * Hydration's packages are named too (`HYDRATION_PACKAGES`): a package a page imports through
@@ -524,7 +534,9 @@ export function frameFindings(records) {
 
     const folders = new Map();
     for (const part of parts.values()) {
-      if (glue.has(part.filename) && part.source_path === part.filename) continue;
+      if (glue.has(part.filename) && part.source_path === part.filename && part.size <= LOADER_GLUE_MAX_BYTES) {
+        continue;
+      }
       const origin = frameOrigin(part.source_path);
       if (!origin.own) {
         if (!FRAME_PACKAGES.some((name) => origin.name === `the package ${name}`)) {
