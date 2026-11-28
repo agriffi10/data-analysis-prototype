@@ -337,11 +337,20 @@ describe('the header help control', () => {
       success: false,
       error: {message: 'Failed to load chunk', code: 'ChunkLoadError'}
     });
-    const {user} = renderHeaderAt('/files');
+    // A client that WOULD retry, as production's does: the bundler has already retried the
+    // chunk once, so a retry of the query would only make the reader wait for the same failure.
+    const queryClient = clientWithFlags();
+    queryClient.setDefaultOptions({queries: {retry: 1, retryDelay: 0}});
+    const {user} = renderWithProviders(<Header />, {
+      route: '/files',
+      auth: authenticated('alice'),
+      queryClient,
+      seedFeatureFlags: false
+    });
 
     await user.click(screen.getByRole('button', {name: 'Help for this page'}));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The guides could not be loaded. Check your connection and try again.'
+      'The guides could not be loaded. Try again, and if it keeps failing, reload the page.'
     );
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 

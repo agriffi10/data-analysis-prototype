@@ -61,7 +61,7 @@ export function HelpPanel({sectionId, open, onClose}: HelpPanelProps) {
               <p
                 role="alert"
                 className="text-sm text-text-2">
-                The guides could not be loaded. Check your connection and try again.
+                The guides could not be loaded. Try again, and if it keeps failing, reload the page.
               </p>
               <div>
                 <Button
