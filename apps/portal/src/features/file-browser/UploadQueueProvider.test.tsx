@@ -449,24 +449,59 @@ describe('UploadQueueProvider and the folder refresh', () => {
     expect(mockInvalidate).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshes a folder still waiting when the provider unmounts, once, and a failed upload refreshes nothing', async () => {
-    const resolvers: ((v: Awaited<ReturnType<typeof uploadFile>>) => void)[] = [];
+  it('refreshes a folder still waiting when the provider unmounts, once', async () => {
+    const resolvers: ((v: ReturnType<typeof ok>) => void)[] = [];
     mockUpload.mockImplementation(() => new Promise((res) => resolvers.push(res)));
     const {result, unmount} = render();
-    act(() => result.current.enqueue(files(3), DEST));
-    await waitFor(() => expect(resolvers).toHaveLength(3));
+    act(() => result.current.enqueue(files(2), DEST));
+    await waitFor(() => expect(resolvers).toHaveLength(2));
     await act(async () => {
       resolvers[0](ok('f0.txt'));
       resolvers[1](ok('f1.txt'));
-      resolvers[2]({success: false, error: {message: 'AccessDenied', code: 'AccessDenied'}});
     });
-    await waitFor(() => expect(countBy(result.current.items, 'failed')).toBe(1));
+    await waitFor(() => expect(countBy(result.current.items, 'done')).toBe(2));
     expect(mockInvalidate).toHaveBeenCalledTimes(1);
 
     unmount();
 
     expect(mockInvalidate).toHaveBeenCalledTimes(2);
     expect(mockInvalidate).toHaveBeenLastCalledWith(expect.anything(), 'us', 'alice/');
+  });
+
+  it('refreshes nothing for an upload that failed', async () => {
+    // The only upload, so no window is open for a refresh to hide in.
+    mockUpload.mockResolvedValue({success: false, error: {message: 'AccessDenied', code: 'AccessDenied'}});
+    const {result, unmount} = render();
+
+    act(() => result.current.enqueue(files(1), DEST));
+    await waitFor(() => expect(countBy(result.current.items, 'failed')).toBe(1));
+    unmount();
+
+    expect(mockInvalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe('UploadQueueProvider and a progress window', () => {
+  it('leaves no timer when it unmounts with reports held', async () => {
+    let report: (loaded: number, total: number) => void = () => {};
+    mockUpload.mockImplementation(({onProgress}) => {
+      if (onProgress) report = onProgress;
+      return new Promise(() => {});
+    });
+    const {result, unmount} = render();
+    act(() => result.current.enqueue(files(1), DEST));
+    await waitFor(() => expect(result.current.items[0].status).toBe('uploading'));
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    act(() => report(10, 100));
+    act(() => report(40, 100));
+    // The window the first report opened, with the second held in it.
+    expect(result.current.items[0].loaded).toBe(10);
+    expect(vi.getTimerCount()).toBe(1);
+
+    unmount();
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

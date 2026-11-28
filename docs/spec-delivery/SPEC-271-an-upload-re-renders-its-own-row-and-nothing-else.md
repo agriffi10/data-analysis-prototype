@@ -19,15 +19,17 @@
 ### Measured
 
 Counted with `src/test/renderCounter.tsx` on one fixture: the Files page over 100 listed files,
-30 files enqueued, 3 uploading. Before is `d63e8008a`, the measuring suite alone; after is
-`1370a5f82`.
+30 files enqueued, 3 uploading. Before is the measuring suite committed at `d63e8008a`. After was
+taken by hand at `1370a5f82`, by running a copy of that measuring suite, which is not committed;
+the budget suite that replaced it lists 40 files and prints nothing, and the fiber count is the
+same at 40 and at 100, because no listed row renders.
 
 | One event | Before | After |
 |---|---|---|
 | A progress report: fibers re-walked | 2,566 | 89 |
 | A progress report: `FileBrowserContent` / `FileRow` / `UploadRow` renders | 1 / 100 / 30 | 0 / 0 / 1 |
 | A repeated report: commits | 1 | 0 |
-| Sixty reports inside 100 ms: commits | 60 when each is its own task | 2 |
+| Sixty reports inside 100 ms, each in its own task: commits | 60, derived rather than measured: one report commits once (the row above), and the measuring suite's sixty in ONE task read 1 only because React batches a task | 2 |
 | Thirty files finishing inside two seconds: listing reads | 30 | 2 |
 
 ### Each budget was mutated once and seen to fail
@@ -41,6 +43,9 @@ Counted with `src/test/renderCounter.tsx` on one fixture: the Files page over 10
 | The folder refresh coalesced | 30 listing reads, expected 1 before the window ends |
 | The reducer returning its state | the state was a new object, expected the same one |
 | The refresh at unmount | 1 invalidation, expected 2 |
+| A failed upload refreshing its folder | 1 invalidation, expected none (the failure is the only upload) |
+| `progress.stop()` in the provider's cleanup | 1 timer left at unmount, expected 0 |
+| A finished upload refreshing twice, under StrictMode | 2 listing reads after the window, expected 1 |
 
 ### Deliberate deviations
 

@@ -166,11 +166,15 @@ describe('FileBrowser — what an upload re-renders', () => {
     await renderUploading(1, {strictMode: true});
     mock.listFiles.mockClear();
 
-    act(() => held[0].onProgress(25, 100));
-    expect(bar('up0.txt')).toHaveAttribute('aria-valuenow', '25');
-    await act(async () => held[0].finish(ok({key: 'alice/up0.txt'})));
+    await withFakeTimers(async () => {
+      act(() => held[0].onProgress(25, 100));
+      expect(bar('up0.txt')).toHaveAttribute('aria-valuenow', '25');
+      await act(async () => held[0].finish(ok({key: 'alice/up0.txt'})));
+      expect(screen.getByText('Uploaded')).toBeInTheDocument();
+      // Past the window, so a second refresh would have landed by now.
+      await act(() => vi.advanceTimersByTimeAsync(UPLOAD_LISTING_REFRESH_MS));
 
-    expect(await screen.findByText('Uploaded')).toBeInTheDocument();
-    await waitFor(() => expect(mock.listFiles).toHaveBeenCalledTimes(1));
+      expect(mock.listFiles).toHaveBeenCalledTimes(1);
+    });
   });
 });
