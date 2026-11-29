@@ -16,6 +16,24 @@ import type {SharedConnectionsCache} from '../shared-spaces/sharedSpaces.types';
 const RECONCILE_WINDOW_MS = 30_000;
 const RECONCILE_POLL_MS = 4_000;
 
+/**
+ * Whether `next` shows a shared space active that `previous` did not, so the session's token predates
+ * that space's membership claim.
+ *
+ * The pipeline writes the membership slot before it marks the space active in the cache, so the read
+ * that first shows it active is the earliest moment a re-mint carries the claim; one taken when the
+ * action was submitted comes before the slot exists. With no previous read every active space counts,
+ * because the page cannot know whether the token was minted before or after it became active.
+ *
+ * @param previous - The list as last read, or undefined before the first read.
+ * @param next - The list just read.
+ * @returns True when a space is newly active.
+ */
+function gainedActiveSpace(previous: SharedConnectionsCache | undefined, next: SharedConnectionsCache): boolean {
+  const before = new Set((previous?.connections ?? []).filter((c) => c.status === 'active').map((c) => c.name));
+  return next.connections.some((c) => c.status === 'active' && !before.has(c.name));
+}
+
 export type UseConnectionsResult = {
   connections: Connection[];
   isLoading: boolean;
@@ -41,8 +59,7 @@ export type UseConnectionsResult = {
   /**
    * Starts a bounded auto-poll of the cache after submitting an action, so
    * the pending → active/removed transition is picked up without a manual
-   * Refresh. Also re-mints the token once (like `refresh`) so the actor can
-   * use a space they just created immediately.
+   * Refresh. The read that first shows a space active re-mints the token.
    */
   reconcile: () => Promise<unknown>;
 };
@@ -77,9 +94,13 @@ export function useConnections(username: string | null): UseConnectionsResult {
     // Auto-poll only while a reconcile window is open (after an action); idle
     // otherwise so we don't refetch the cache on a timer for no reason.
     refetchInterval: () => (Date.now() < reconcileUntil.current ? RECONCILE_POLL_MS : false),
+    // The re-mint lives in the read, not in a consumer, so one read re-mints once however many
+    // components observe the list, and the list resolves only once the token carries the new claim.
     queryFn: async (): Promise<SharedConnectionsCache> => {
-      const result = await readSharedConnectionsCache(username as string);
-      return unwrap(result);
+      const previous = queryClient.getQueryData<SharedConnectionsCache>(key);
+      const next = unwrap(await readSharedConnectionsCache(username as string));
+      if (gainedActiveSpace(previous, next)) await getIdToken(true);
+      return next;
     }
   });
   // Read at render, which every settle causes: it flips `isPending` or `isRefetching`, both read below.
@@ -123,12 +144,11 @@ export function useConnections(username: string | null): UseConnectionsResult {
     return queryClient.invalidateQueries({queryKey: key});
   }, [queryClient, key]);
 
-  const reconcile = useCallback(async () => {
+  const reconcile = useCallback(() => {
     // Open the polling window first so the refetch triggered below schedules the
-    // next poll, then re-mint the token (new membership tags for the actor) and
-    // re-read the cache once immediately.
+    // next poll. No re-mint here: the action has only been queued, so its membership
+    // slot does not exist yet; the read that shows the space active re-mints.
     reconcileUntil.current = Date.now() + RECONCILE_WINDOW_MS;
-    await getIdToken(true);
     return queryClient.invalidateQueries({queryKey: key});
   }, [queryClient, key]);
 

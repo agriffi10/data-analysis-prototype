@@ -88,20 +88,70 @@ describe('useConnections (SPEC-052 FR-001)', () => {
     expect(result.current.connections[1].database).toBe('team');
   });
 
-  it('reconcile re-mints the token and re-reads the cache (auto-resolves a submitted action)', async () => {
-    mockRead.mockResolvedValueOnce({success: true, data: cache([])});
+  it('re-mints after the read that shows each of two close creates active, not at submit', async () => {
+    // Each read and each re-mint, in order: a re-mint carries only the slots the
+    // pipeline wrote before it, so what matters is which read it follows.
+    const events: string[] = [];
+    const reads = [
+      cache([]),
+      cache([
+        {name: 'space_a', role: 'owner', status: 'provisioning'},
+        {name: 'space_b', role: 'owner', status: 'provisioning'}
+      ]),
+      cache([
+        {name: 'space_a', role: 'owner', status: 'active'},
+        {name: 'space_b', role: 'owner', status: 'provisioning'}
+      ]),
+      cache([
+        {name: 'space_a', role: 'owner', status: 'active'},
+        {name: 'space_b', role: 'owner', status: 'active'}
+      ])
+    ];
+    mockRead.mockImplementation(() => {
+      const data = reads.shift() ?? cache([]);
+      events.push(
+        `read:${data.connections
+          .filter((c) => c.status === 'active')
+          .map((c) => c.name)
+          .join(',')}`
+      );
+      return Promise.resolve({success: true, data});
+    });
+    mockForceRefresh.mockImplementation(() => {
+      events.push('remint');
+      return Promise.resolve({success: true, data: undefined});
+    });
     const {result} = renderHookWithProviders(() => useConnections('alice'));
-    await waitFor(() => expect(result.current.connections).toHaveLength(1));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
 
-    // The just-submitted create lands in the cache; reconcile picks it up without a
-    // manual Refresh, and re-mints the token so the actor can use the new space.
-    mockRead.mockResolvedValue({success: true, data: cache([{name: 'team', role: 'owner', status: 'active'}])});
+    // Both creates submitted back to back; then the polls see a turn active, b turn active.
     await act(async () => {
       await result.current.reconcile();
     });
+    await act(async () => {
+      await result.current.reconcile();
+    });
+    await act(async () => {
+      await result.current.rereadList();
+    });
 
-    expect(mockForceRefresh).toHaveBeenCalledWith(true);
-    await waitFor(() => expect(result.current.connections).toHaveLength(2));
-    expect(result.current.connections[1].database).toBe('team');
+    expect(events).toEqual(['read:', 'read:', 'read:space_a', 'remint', 'read:space_a,space_b', 'remint']);
+    await waitFor(() =>
+      expect(result.current.connections.map((c) => c.database)).toEqual(['alice', 'space_a', 'space_b'])
+    );
+  });
+
+  it('re-mints on the first read of a page that finds a space already active, and not again', async () => {
+    mockRead.mockResolvedValue({success: true, data: cache([{name: 'team', role: 'member', status: 'active'}])});
+    const {result} = renderHookWithProviders(() => useConnections('alice'));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
+    expect(mockForceRefresh).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.rereadList();
+    });
+
+    expect(mockRead).toHaveBeenCalledTimes(2);
+    expect(mockForceRefresh).toHaveBeenCalledTimes(1);
   });
 });
