@@ -57,7 +57,7 @@ function clamp(value: number, max: number): number {
  * @param columns - Visible column names, in display order.
  * @param resetKey - Changes whenever the page or the column set does; resets the selection.
  * @param grid - The grid element, so DOM focus can be moved to the cursor cell inside it.
- * @returns The selection, the predicates the cells render from, and the gestures.
+ * @returns The selection, each row's share of it (`rowSelection`), and the gestures.
  */
 export function useCellSelection(
   rowCount: number,

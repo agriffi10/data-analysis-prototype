@@ -739,6 +739,21 @@ describe('useExplorationTabs — when the tabs reach session storage', () => {
     });
   });
 
+  it('writes a change made under one username to that user’s key when the username changes', async () => {
+    await withFakeTimers(async () => {
+      const {result, rerender} = renderHook(({username}) => useExplorationTabs(username), {
+        initialProps: {username: 'alice'}
+      });
+      act(() => {
+        result.current.openTab(TABLE, {label: 'alice’s'});
+      });
+
+      rerender({username: 'bob'});
+
+      expect(storedLabels()).toEqual(['alice’s']);
+    });
+  });
+
   it('keeps every action’s identity across a change', () => {
     const {result} = setup();
     const before = {...result.current};

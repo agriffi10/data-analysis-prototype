@@ -13,7 +13,8 @@
 - **A presentation edit redraws no cell.** `useExplorationTabs`' actions are stable, the workspace's
   `onPresentationChange` is a `useCallback`, and the region memoises the visible names.
 - **The tabs reach session storage once per delay.** They go through `lib/coalescedWrite.ts` with
-  `EXPLORATION_TABS_PERSIST_DELAY_MS` (300). They are flushed on mount, on unmount and on `pagehide`.
+  `EXPLORATION_TABS_PERSIST_DELAY_MS` (300). They are flushed on mount, on unmount, on `pagehide` and
+  before a change made under another username.
 - **A tick redraws its own row.** `FilterValuePicker.tsx` draws each value with a memoised `ValueRow`
   whose handler reads the selection through a ref set in a layout effect. Membership and *Also
   selected* are set lookups keyed by `valueKey`, which sits beside `sameValue` in `columnValues.ts`.
@@ -52,18 +53,22 @@ exactly once. Every failure below is the count or the value named, not a crash.
 | The page formatting keyed on the whole presentation | drag and Value panel: `CellValue` 1,000, expected 0 |
 | The writer bypassed | twenty moves: 20 writes during the window, expected 0 |
 | The flush on unmount | the unmount cases: storage held the earlier width and tabs |
-| The `pagehide` listener | the `pagehide` and filter cases: storage held the earlier state |
+| The `pagehide` listener | the `pagehide`, filter and twenty-moves cases, and reads in five existing suites that go through `flushStoredTabs` (filterBuilder, filterTopLevel, filtering, heldTab, queryHistory), a negative one among them |
+| The flush before a change under another username | the username case: the first user's key held the earlier state |
 | The flush on mount | the mount state was not in storage before any timer |
 | `ValueRow`'s memo, or a handler built per render | `ValueRow` rendered 1,000, expected 1 |
 | `valueKey` keying a number by its text | the listing's `10.0` was not ticked for the filter's `10` |
 | `valueKey` keying by number on any column | a text column's `1.0` was ticked for `1` (found by the execution review; unguarded at base too) |
 | `openTab` rebuilt on each change | the identity case: `openTab` changed |
 
-Two changes no test can fail. `useExplorationTabs` now syncs `openCount` in a layout effect, which
-closes the window SPEC-272 found, but under `act` no click can land between a commit and its
-passive effects, so reverting it stays green. The workspace's stable `onPresentationChange` is
-required by FR-003, but nothing memoised takes it today: the header is not memoised and the rows
-take no geometry action. Neither has a budget or a test.
+Three changes no test can fail. Two are latest-value refs set in a layout effect: `openCount` in
+`useExplorationTabs`, and the picker's `latest`, which its rows' one handler reads. Each closes the
+window SPEC-272 found, but under `act` no click can land between a commit and its passive effects,
+so setting either in a passive effect stays green. The third is the workspace's stable
+`onPresentationChange`. FR-003 requires it, but nothing memoised takes it today: the header is not
+memoised and the rows take no geometry action. None of the three has a budget or a test. The
+second diff review found the picker's ref missing from this list. It also found the flush before a
+change made under another username unguarded, and that case now has a test, recorded below.
 
 ### Deliberate deviations
 
@@ -85,6 +90,6 @@ take no geometry action. Neither has a budget or a test.
 
 Formatter, both linters, both suites, mypy, `npm run build -- --analyze`, the three `check:*` gates and
 the doc, flag and path validators, by exit code. The test names from `vitest list` on the base and on
-the branch differ only by the added cases and the measuring case they replaced. The feel of a column
+the branch differ only by the added cases, and from `229cd8f8c` also by the measuring case the budgets replaced. The feel of a column
 drag, of cursor moves and of a tick over 1,000 values is owed (`docs/testing/owed.md`, the
 render-scope row), because the web tier is off by Andrew's decision of 2026-11-27.

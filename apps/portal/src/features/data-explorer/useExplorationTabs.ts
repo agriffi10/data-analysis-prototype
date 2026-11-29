@@ -92,7 +92,8 @@ function sameColumns(stored: QueryColumn[] | undefined, columns: QueryColumn[]):
  *
  * The state the hook mounts with is written at once; every later change is written through a
  * coalesced writer, `EXPLORATION_TABS_PERSIST_DELAY_MS` after the first unwritten one, and flushed
- * on unmount and on the window's `pagehide`. Storing happens in effects, so an action landing after
+ * on unmount, on the window's `pagehide` and before a change made under another username. Storing
+ * happens in effects, so an action landing after
  * unmount writes nothing and starts no timer. A change made in the last delay before the browser is
  * killed without a `pagehide` is not restored. Every action keeps its identity for the life of the
  * hook: each acts through a state updater or a ref, never this render's state.

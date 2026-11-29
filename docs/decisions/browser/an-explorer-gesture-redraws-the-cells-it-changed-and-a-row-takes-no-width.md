@@ -30,7 +30,7 @@ each tick.
   `sameValue`: a bare number on a numeric column is keyed by its value.
 - **The tabs are stored as SPEC-272 stores the Query tabs.** The mount state is written at once, and
   later changes `EXPLORATION_TABS_PERSIST_DELAY_MS` after the first unwritten one. The hook flushes on
-  unmount and on `pagehide`. Storing stays in effects, so an action after unmount writes nothing.
+  unmount, on `pagehide` and before a change made under another username. Storing stays in effects, so an action after unmount writes nothing.
 
 **Do NOT.**
 
