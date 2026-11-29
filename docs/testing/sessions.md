@@ -104,8 +104,8 @@ and **Create table** on the same folder notified *Table "up1129_spec271" is read
 "agriffith".* One **Mark read** ran the notifications writer.
 
 **CLI reads.** No `dat-prod` function was Inactive before any run (the fleet was redeployed on
-2026-11-20). The busiest ten-minute window on `dat-prod-logs.fifo` across the 63-day retention was
-1,049 messages. Cold starts after the sweep's gestures, from `Init Duration` on `REPORT` lines since
+2026-11-20). The busiest ten-minute `NumberOfMessagesSent` on `dat-prod-logs.fifo` across the 63-day
+retention was 1,049. Cold starts after the sweep's gestures, from `Init Duration` on `REPORT` lines since
 20:55Z, with zero `ImportModuleError` or `No module named` lines anywhere. File-ops: validate-authorize,
 acquire-lock, inspect-source, build-transfer-manifest, check-destinations, copy-objects,
 collect-transfer-results, delete-source, finalise-outcomes, release-lock, notify. File-send:
@@ -115,12 +115,24 @@ build-transfer-manifest, collect-transfer-results. Shared-space: validate, creat
 notify-failure. Data quality: validate-authorize, inspect-source, byte-scan, create-temp-tables,
 start-profile-query, check-query, assemble-report, drop-temp-tables. Table-builder: validate-authorize,
 inspect-source, check-table-absent, infer-schema, execute-ddl, release-refresh-lock. Notifications
-writer: two cold starts in 20 invocations. Today's swept
+writer: two cold starts in 20 invocations. That day's swept
 API log, 814 records with 74 `key_length` presign mints: zero bearer, JWT, email, `X-Amz-Signature`,
 `X-Amz-Credential`, `X-Amz-Security-Token`, `x-amz-security-token`, `AWSAccessKeyId`, `Signature=`,
 `"recipients"` or object-key hits. Its one `tableShare.enqueue` `span.end` carries `route_id`,
 `queue`, `actor`, `message_group_id`, `dedup_id`, `body_bytes`, `env` and a real `version`; its
 `body_request_id` is null because the table-share body carries no id, as notifications' does not.
+To close §G.3's last route, an in-page `POST /v1/enqueue/table-refresh` for `up1129_spec271` at
+21:36:55Z (request `1c1e0759-…`); the next sweep's `tableBuild.refresh` `span.end` carries the same
+fields with `dedup_id` = `body_request_id`, and the `tableBuild.*` records hold zero bearer, JWT,
+email, `X-Amz-`, `AWSAccessKeyId`, `Signature=`, `"recipients"` or object-key hits.
+
+**What the sitting left in production, all of it test fixtures:** `agriffith/up1129_spec271/` (32
+CSVs) and its table `up1129_spec271`; `agriffith/owed1129_ren/`; `f3`'s two CSVs in
+`spec248_slot_check`'s `shared_files/agriffith/`; the quarantine copy
+`agriffith/user_settings/query-history.json.unreadable-20261129T212217Z-2ae592f2.json`, which the
+folder's delete deny keeps for good; and the deleted spaces `owed1129_a` and `owed1129_b`, whose names
+cannot be reused. The tier was still on when this record merged, kept for the claims fix's own live check; check
+`gh variable get TF_VAR_web_tier_enabled` rather than trusting this line.
 
 **Not run, and why.** Everything that needs a person at a painted tab (the feel rows, the help chunk
 blocked, a real Cmd+R mid-upload) went to Andrew as a script. No report from before 2026-09-15
