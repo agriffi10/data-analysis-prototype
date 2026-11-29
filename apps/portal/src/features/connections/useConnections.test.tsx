@@ -141,17 +141,56 @@ describe('useConnections (SPEC-052 FR-001)', () => {
     );
   });
 
-  it('re-mints on the first read of a page that finds a space already active, and not again', async () => {
+  it('re-mints on the first read of a page that finds a space already active, and answers only after it', async () => {
+    let settle: () => void = () => undefined;
+    mockForceRefresh.mockImplementationOnce(
+      () => new Promise((resolve) => (settle = () => resolve({success: true, data: undefined})))
+    );
     mockRead.mockResolvedValue({success: true, data: cache([{name: 'team', role: 'member', status: 'active'}])});
     const {result} = renderHookWithProviders(() => useConnections('alice'));
-    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
-    expect(mockForceRefresh).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockForceRefresh).toHaveBeenCalledTimes(1));
+
+    // Until the token carries the claim, no consumer may see the space and read it.
+    expect(result.current.connections.map((c) => c.database)).toEqual(['alice']);
+    await act(async () => settle());
+    await waitFor(() => expect(result.current.connections.map((c) => c.database)).toEqual(['alice', 'team']));
 
     await act(async () => {
       await result.current.rereadList();
     });
-
     expect(mockRead).toHaveBeenCalledTimes(2);
     expect(mockForceRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed re-mint on the next read, and re-mints when a space disappears', async () => {
+    const team = cache([{name: 'team', role: 'member', status: 'active'}]);
+    mockRead
+      .mockResolvedValueOnce({success: true, data: cache([])})
+      .mockResolvedValueOnce({success: true, data: team})
+      .mockResolvedValueOnce({success: true, data: team})
+      .mockResolvedValueOnce({success: true, data: team})
+      .mockResolvedValueOnce({success: true, data: cache([])});
+    const {result} = renderHookWithProviders(() => useConnections('alice'));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
+    expect(mockForceRefresh).not.toHaveBeenCalled();
+
+    // The read that shows 'team' active re-mints, and the session store is down.
+    mockForceRefresh.mockResolvedValueOnce({success: false, error: {message: '', code: 'ApiUnavailable'}});
+    const reread = async () =>
+      act(async () => {
+        await result.current.rereadList();
+      });
+    await reread();
+    expect(mockForceRefresh).toHaveBeenCalledTimes(1);
+    // The cache already shows it active, so only the remembered failure makes this read retry.
+    await reread();
+    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
+    await reread();
+    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
+
+    // Leaving clears the slot before the card goes, so the read without it re-mints.
+    await reread();
+    expect(mockRead).toHaveBeenCalledTimes(5);
+    expect(mockForceRefresh).toHaveBeenCalledTimes(3);
   });
 });

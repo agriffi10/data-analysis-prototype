@@ -42,8 +42,8 @@ Clearing a Cognito slot ends a membership, but the principal tag is stamped when
 vended, so every removed member keeps live access until their session expires. Under the old
 semantics that was harmless: the data was already destroyed. Now it survives, so the window is a
 window onto something real. Every browser surface that could reach a retained space derives from the
-connections cache, which the delete clears, and both the refresh and the reconcile force a token
-re-mint — so the deleter's own window closes within a poll, and a stale `?space=` link falls back
+connections cache, which the delete clears after the slot, and the read of that cache which finds
+the space gone forces a token re-mint — so the deleter's own window closes within a poll, and a stale `?space=` link falls back
 truthfully. **The residual is the query workspace**, which has no active database and takes a fully
 qualified `database.table` straight from the editor: a removed member holding a live token can
 `SELECT` from, and `DROP TABLE` in, the retained Glue database until it expires. Every other plane
