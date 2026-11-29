@@ -10,6 +10,103 @@ from a user's.
 
 ---
 
+## Live-check session — 2026-11-29 (the owed sweep: #1050, the render-scope arc, and every reachable non-archive row)
+
+**What was under test.** `d64cd314` (#1056), served after this session switched the tier on inside
+the PR queue lock: Deploy Infrastructure run 46306599068, then Deploy SPA image run 46307976421, both
+green; task definition `dat-prod-spa:310` running image `d64cd314…`, one deployment. No deploy ran
+until the sweep ended. Username `agriffith`, signed in by Andrew's own click on the Hosted UI. Claude
+in Chrome, desktop width (`innerWidth` 1512), and the tab read `visibilityState: visible`
+throughout, so no visibility override was used. Instruments: Resource Timing, `MutationObserver`
+recorders, a `longtask` observer, and in-page `fetch` riding the session cookie with the app's own
+`x-dq-user` header for the hand-built requests. Andrew approved the quarantine row and the two
+throwaway shared spaces in chat before either ran.
+
+**The #1050 half, first and on its own.** Files, Query, Data Explorer, Shared spaces, Data quality,
+Notifications and Help each loaded with their own content. `/query` mounted `.monaco-editor` and
+fetched its worker (200); `/help` fetched none. Theme: Dark set `data-theme="dark"` (body
+`rgb(13, 16, 20)`), System set it back to `light`. An upload showed its rows through to *Uploaded*
+(32 of 32, below).
+
+**Help on demand.** On a fresh load of `/files` the help chunk was not in the page's resources;
+pressing **Help** put the panel through its loading state (the recorder saw it once), then the Files
+guides, and exactly one new script chunk arrived on the press (from the HTTP cache, `transferSize` 0,
+since `/help` had loaded it minutes earlier). `/help` renders every guide. A cold direct load of
+`/help#check-data-quality`, a guide far down the page, scrolled it to `top: 0` and expanded it, with
+the first guide collapsed.
+
+**SPEC-271.** 32 small CSVs into the new `agriffith/up1129_spec271/`. Uploads ran from 22.7 s to
+26.1 s on the recorder's clock; the folder listing was fetched at 23.2, 25.2 and 27.2 s, every two
+seconds and never per file, and the last fetch brought all 32 names in without a reload. No long
+task of 50 ms or more was recorded during the upload.
+
+**SPEC-274.** With three databases the cap could not engage (peak 3), so two throwaway spaces,
+`owed1129_a` and `owed1129_b`, were created for five. Query: four schema reads in flight at most; the
+fifth started 1 ms after one ended. Data quality: four `index.json` reads started together, and the
+fifth started 2 ms after one ended. No 5xx on either page. `owed1129_b` answered **403 for over six
+minutes and across reloads**: the API's refusal record shows `membership_source: "claims"` and a
+`spaces` list holding `owed1129_a` but not `owed1129_b` (both created within ten seconds). Pressing
+**Refresh shared spaces** fixed it at once. That defect went to its own session; it is not SPEC-274's.
+
+**SPEC-272.** Rows per page 1000 (the first page holds 999 rows by design: Athena's ceiling absorbs
+the header). Three fresh runs of a 1,000-row `UNNEST(sequence(1, 1000))`: Run to 999 rows in the DOM
+took 1,857, 2,165 and 1,505 ms, and the rows appeared 14 to 16 ms after the results response landed,
+with no long task. A reload sent a few milliseconds after typing restored the tab with the typed text.
+
+**SPEC-273.** On `orders`, `npi` and `last_name` pinned: widening `npi` by 100 px moved the pinned
+`last_name` from `left: 236px` to `336px`, both stayed put under a horizontal scroll, and a reload
+sent straight after a second drag came back at 320 px with both pins. Pins and width were reset after.
+
+**The server-action guard.** Both probes, by `curl` from the laptop, answered 400 with `default-src
+'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and body `Bad request`;
+`/ecs/dat-prod-spa` held exactly two `request: refused a server-action request (POST)` lines, and the
+`?"Server Reference" ?"Server Action"` filter over the same window returned 0.
+
+**File-ops wording.** In `agriffith/owed1129_ren/`: renaming folder `f1` showed *Renaming f1* and
+notified *Renamed "f1" to "f1_renamed".*; a plain move of folder `f5` into `dest` showed *Moving f5*
+and notified *Moved 1 item to "dest".*; a copy notified *Copied 1 item to "dest".*; a send of folder
+`f3` to `spec248_slot_check` notified *Sent "f3" (2 files) to space "spec248_slot_check".* and the
+recipient side its own line. **A rename onto an existing folder whose files do not clash merges and
+reports success**: `f2` renamed to `f3` notified *Renamed "f2" to "f3".* Only a name clash collides:
+`f5` holding `up1129_03.csv`, renamed onto `f3` holding the same name, notified *"f5" - something by
+that name is already there. Please choose a different name, or move what is there first.*
+
+**The drag that ends on the backdrop.** Control first: a drag from inside an injected plain `<input>`
+released past its edge onto the page left the selection at 2–16. In Rename for
+`owed1129_ren/dest/up1129_04.csv`, a drag from inside the name field kept inside the dialog left 1–9;
+the same drag released over the backdrop left the dialog open but the selection **collapsed to 9–9,
+on two drags**. A plain click on the backdrop closed it.
+
+**The emptied spaces.** After deleting both throwaway spaces: an in-page `delete` of `owed1129_a` as
+its original owner was accepted by the API (200) and refused by the plane at authorize,
+`AuthorizationError`, with no notice (`no verified actor; nothing to notify`). A file-send and a table
+share, each naming space `owed1129_b`, were refused: *Couldn't send to space "owed1129_b": there is no
+shared space with that name.* and *Couldn't share "spec_256_check" to space "owed1129_b": there is no
+shared space with that name.*
+
+**Quarantine.** `query-history.json` overwritten through `PUT /v1/objects/content` with unparseable
+JSON. Loading Query read it as empty and wrote nothing; the next Run read it, copied it to
+`query-history.json.unreadable-20261129T212217Z-2ae592f2.json`, then wrote a fresh document, in that
+order; the history then parsed with one entry. The 409 PUT on every Query load is the saved-queries
+folder marker's create-only write, by design.
+
+**CLI reads.** No `dat-prod` function was Inactive before any run (the fleet was redeployed on
+2026-11-20). The busiest ten-minute window on `dat-prod-logs.fifo` across the 63-day retention was
+1,049 messages. Cold starts after the sweep's gestures, from `Init Duration` on `REPORT` lines, with
+zero `ImportModuleError` or `No module named` lines anywhere: every file-ops, file-send, table-share,
+shared-space, data-quality, table-builder and notifications-writer function that ran. Today's swept
+API log, 814 records with 74 `key_length` presign mints: zero bearer, JWT, email, `X-Amz-Signature`,
+`X-Amz-Credential`, `X-Amz-Security-Token`, `x-amz-security-token`, `AWSAccessKeyId`, `Signature=`,
+`"recipients"` or object-key hits. Its one `tableShare.enqueue` `span.end` carries `route_id`,
+`queue`, `actor`, `message_group_id`, `dedup_id`, `body_bytes`, `env` and a real `version`; its
+`body_request_id` is null because the table-share body carries no id, as notifications' does not.
+
+**Not run, and why.** Everything that needs a person at a painted tab (the feel rows, the help chunk
+blocked, a real Cmd+R mid-upload) went to Andrew as a script. No report from before 2026-09-15
+survives on `/data-quality`, so the top-of-space re-run row cannot be run.
+
+---
+
 ## Live-check session — 2026-11-18 (SPEC-270's sign-in rows and SPEC-264's FR-006)
 
 **What was under test.** SPEC-270's two owed rows and SPEC-264's FR-006 on `b8840ea7` (#1046), served
