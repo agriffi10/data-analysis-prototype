@@ -88,20 +88,126 @@ describe('useConnections (SPEC-052 FR-001)', () => {
     expect(result.current.connections[1].database).toBe('team');
   });
 
-  it('reconcile re-mints the token and re-reads the cache (auto-resolves a submitted action)', async () => {
-    mockRead.mockResolvedValueOnce({success: true, data: cache([])});
+  it('re-mints after the read that shows each of two close creates active, not at submit', async () => {
+    // Each read and each re-mint, in order: a re-mint carries only the slots the
+    // pipeline wrote before it, so what matters is which read it follows.
+    const events: string[] = [];
+    const reads = [
+      cache([]),
+      cache([
+        {name: 'space_a', role: 'owner', status: 'provisioning'},
+        {name: 'space_b', role: 'owner', status: 'provisioning'}
+      ]),
+      cache([
+        {name: 'space_a', role: 'owner', status: 'active'},
+        {name: 'space_b', role: 'owner', status: 'provisioning'}
+      ]),
+      cache([
+        {name: 'space_a', role: 'owner', status: 'active'},
+        {name: 'space_b', role: 'owner', status: 'active'}
+      ])
+    ];
+    mockRead.mockImplementation(() => {
+      const data = reads.shift() ?? cache([]);
+      events.push(
+        `read:${data.connections
+          .filter((c) => c.status === 'active')
+          .map((c) => c.name)
+          .join(',')}`
+      );
+      return Promise.resolve({success: true, data});
+    });
+    mockForceRefresh.mockImplementation(() => {
+      events.push('remint');
+      return Promise.resolve({success: true, data: undefined});
+    });
     const {result} = renderHookWithProviders(() => useConnections('alice'));
-    await waitFor(() => expect(result.current.connections).toHaveLength(1));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
 
-    // The just-submitted create lands in the cache; reconcile picks it up without a
-    // manual Refresh, and re-mints the token so the actor can use the new space.
-    mockRead.mockResolvedValue({success: true, data: cache([{name: 'team', role: 'owner', status: 'active'}])});
+    // Both creates submitted back to back; then the polls see a turn active, b turn active.
     await act(async () => {
       await result.current.reconcile();
     });
+    await act(async () => {
+      await result.current.reconcile();
+    });
+    await act(async () => {
+      await result.current.rereadList();
+    });
 
-    expect(mockForceRefresh).toHaveBeenCalledWith(true);
-    await waitFor(() => expect(result.current.connections).toHaveLength(2));
-    expect(result.current.connections[1].database).toBe('team');
+    expect(events).toEqual(['read:', 'read:', 'read:space_a', 'remint', 'read:space_a,space_b', 'remint']);
+    await waitFor(() =>
+      expect(result.current.connections.map((c) => c.database)).toEqual(['alice', 'space_a', 'space_b'])
+    );
+  });
+
+  it('re-mints on the first read of a page that finds a space already active, and answers only after it', async () => {
+    let settle: () => void = () => undefined;
+    mockForceRefresh.mockImplementationOnce(
+      () => new Promise((resolve) => (settle = () => resolve({success: true, data: undefined})))
+    );
+    mockRead.mockResolvedValue({success: true, data: cache([{name: 'team', role: 'member', status: 'active'}])});
+    const {result} = renderHookWithProviders(() => useConnections('alice'));
+    await waitFor(() => expect(mockForceRefresh).toHaveBeenCalledTimes(1));
+
+    // Until the re-mint answers, no consumer may see the space and read it.
+    expect(result.current.connections.map((c) => c.database)).toEqual(['alice']);
+    await act(async () => settle());
+    await waitFor(() => expect(result.current.connections.map((c) => c.database)).toEqual(['alice', 'team']));
+
+    await act(async () => {
+      await result.current.rereadList();
+    });
+    expect(mockRead).toHaveBeenCalledTimes(2);
+    expect(mockForceRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed re-mint on a later read, even when a cancelled read re-minted after it', async () => {
+    const x = {name: 'space_x', role: 'owner' as const, status: 'active' as const};
+    const y = {name: 'space_y', role: 'owner' as const, status: 'active' as const};
+    mockRead
+      .mockResolvedValueOnce({success: true, data: cache([])})
+      .mockResolvedValueOnce({success: true, data: cache([x])})
+      .mockResolvedValue({success: true, data: cache([x, y])});
+    let settleFirst: () => void = () => undefined;
+    mockForceRefresh
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (settleFirst = () => resolve({success: true, data: undefined})))
+      )
+      .mockResolvedValueOnce({success: false, error: {message: '', code: 'ApiUnavailable'}});
+    const {result} = renderHookWithProviders(() => useConnections('alice'));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
+
+    // A read shows space_x and starts a slow re-mint; a second create's reconcile cancels it, and the
+    // replacing read shows both spaces but its re-mint fails. Then the cancelled read's re-mint succeeds.
+    void result.current.rereadList();
+    await waitFor(() => expect(mockForceRefresh).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await result.current.reconcile();
+    });
+    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
+    await act(async () => settleFirst());
+
+    // That success covered space_x only, so space_y is still owed a re-mint.
+    await act(async () => {
+      await result.current.rereadList();
+    });
+    expect(mockForceRefresh).toHaveBeenCalledTimes(3);
+  });
+
+  it('re-mints when a space disappears, since its slot is cleared before its card', async () => {
+    mockRead
+      .mockResolvedValueOnce({success: true, data: cache([{name: 'team', role: 'member', status: 'active'}])})
+      .mockResolvedValueOnce({success: true, data: cache([])});
+    const {result} = renderHookWithProviders(() => useConnections('alice'));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
+    expect(mockForceRefresh).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.rereadList();
+    });
+
+    expect(mockRead).toHaveBeenCalledTimes(2);
+    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,5 +1,5 @@
 import {useCallback, useMemo, useRef} from 'react';
-import {useQuery, useQueryClient} from '@tanstack/react-query';
+import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import {unwrap} from '../../lib/serviceResult';
 import {getIdToken} from '../../lib/idToken';
@@ -15,6 +15,43 @@ import type {SharedConnectionsCache} from '../shared-spaces/sharedSpaces.types';
 // for 30s, then idle.
 const RECONCILE_WINDOW_MS = 30_000;
 const RECONCILE_POLL_MS = 4_000;
+
+/**
+ * Spaces whose re-mint failed, per query client and user, so the next read tries again: the cache
+ * already shows them active, and without this a failed re-mint would never be retried.
+ */
+const unminted = new WeakMap<QueryClient, Map<string, Set<string>>>();
+
+/**
+ * The shared spaces whose membership the session's token may not reflect after this read, so the read
+ * must re-mint before it answers.
+ *
+ * The pipeline writes a membership slot before it marks the space active in the cache, and clears one
+ * before it removes the space from the cache, so the read that shows either change is the earliest
+ * moment a re-mint carries it; one taken when the action was submitted comes before the slot changes.
+ * With no previous read every active space counts, because the page cannot know whether the token was
+ * minted before or after it became active. A space whose last re-mint failed counts until one succeeds.
+ *
+ * @param previous - The list as last read, or undefined before the first read.
+ * @param next - The list just read.
+ * @param pending - Spaces whose last re-mint failed.
+ * @returns The spaces that changed, empty when the token needs no re-mint.
+ */
+function membershipChanges(
+  previous: SharedConnectionsCache | undefined,
+  next: SharedConnectionsCache,
+  pending: ReadonlySet<string>
+): Set<string> {
+  const activeBefore = new Set((previous?.connections ?? []).filter((c) => c.status === 'active').map((c) => c.name));
+  const listedNow = new Set(next.connections.map((c) => c.name));
+  const changed = new Set<string>();
+  for (const c of next.connections) {
+    if (c.status === 'active' && (!activeBefore.has(c.name) || pending.has(c.name))) changed.add(c.name);
+  }
+  for (const c of previous?.connections ?? []) if (!listedNow.has(c.name)) changed.add(c.name);
+  for (const name of pending) if (!listedNow.has(name)) changed.add(name);
+  return changed;
+}
 
 export type UseConnectionsResult = {
   connections: Connection[];
@@ -41,8 +78,7 @@ export type UseConnectionsResult = {
   /**
    * Starts a bounded auto-poll of the cache after submitting an action, so
    * the pending → active/removed transition is picked up without a manual
-   * Refresh. Also re-mints the token once (like `refresh`) so the actor can
-   * use a space they just created immediately.
+   * Refresh. The read that shows a space turn active or disappear re-mints the token.
    */
   reconcile: () => Promise<unknown>;
 };
@@ -77,9 +113,26 @@ export function useConnections(username: string | null): UseConnectionsResult {
     // Auto-poll only while a reconcile window is open (after an action); idle
     // otherwise so we don't refetch the cache on a timer for no reason.
     refetchInterval: () => (Date.now() < reconcileUntil.current ? RECONCILE_POLL_MS : false),
+    // The re-mint lives in the read, not in a consumer, so one read re-mints once however many
+    // components observe the list, and the list resolves only once the re-mint has answered. The
+    // pending set is merged, not replaced, because a cancelled read's re-mint can answer last.
     queryFn: async (): Promise<SharedConnectionsCache> => {
-      const result = await readSharedConnectionsCache(username as string);
-      return unwrap(result);
+      const user = username as string;
+      const previous = queryClient.getQueryData<SharedConnectionsCache>(key);
+      const next = unwrap(await readSharedConnectionsCache(user));
+      const byUser = unminted.get(queryClient) ?? new Map<string, Set<string>>();
+      unminted.set(queryClient, byUser);
+      const changed = membershipChanges(previous, next, byUser.get(user) ?? new Set());
+      if (changed.size > 0) {
+        const minted = await getIdToken(true);
+        const pending = new Set(byUser.get(user));
+        for (const name of changed) {
+          if (minted.success) pending.delete(name);
+          else pending.add(name);
+        }
+        byUser.set(user, pending);
+      }
+      return next;
     }
   });
   // Read at render, which every settle causes: it flips `isPending` or `isRefetching`, both read below.
@@ -123,12 +176,11 @@ export function useConnections(username: string | null): UseConnectionsResult {
     return queryClient.invalidateQueries({queryKey: key});
   }, [queryClient, key]);
 
-  const reconcile = useCallback(async () => {
+  const reconcile = useCallback(() => {
     // Open the polling window first so the refetch triggered below schedules the
-    // next poll, then re-mint the token (new membership tags for the actor) and
-    // re-read the cache once immediately.
+    // next poll. No re-mint here: the action has only been queued, so its membership
+    // slot has not changed yet; the read that shows the change re-mints.
     reconcileUntil.current = Date.now() + RECONCILE_WINDOW_MS;
-    await getIdToken(true);
     return queryClient.invalidateQueries({queryKey: key});
   }, [queryClient, key]);
 
