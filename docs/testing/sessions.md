@@ -46,7 +46,10 @@ fifth started 1 ms after one ended. Data quality: four `index.json` reads starte
 fifth started 2 ms after one ended. No 5xx on either page. `owed1129_b` answered **403 for over six
 minutes and across reloads**: the API's refusal record shows `membership_source: "claims"` and a
 `spaces` list holding `owed1129_a` but not `owed1129_b` (both created within ten seconds). Pressing
-**Refresh shared spaces** fixed it at once. That defect went to its own session; it is not SPEC-274's.
+**Refresh shared spaces** fixed it at once: the next Query load read `owed1129_b`'s database and its
+tables, both 200. So the bound was measured before the refresh, with one of the five reads refused
+fast; after it, all five databases' reads succeeded. Autocomplete itself was not opened. The claims
+defect went to its own session; it is not SPEC-274's.
 
 **SPEC-272.** Rows per page 1000 (the first page holds 999 rows by design: Athena's ceiling absorbs
 the header). Three fresh runs of a 1,000-row `UNNEST(sequence(1, 1000))`: Run to 999 rows in the DOM
@@ -54,28 +57,33 @@ took 1,857, 2,165 and 1,505 ms, and the rows appeared 14 to 16 ms after the resu
 with no long task. A reload sent a few milliseconds after typing restored the tab with the typed text.
 
 **SPEC-273.** On `orders`, `npi` and `last_name` pinned: widening `npi` by 100 px moved the pinned
-`last_name` from `left: 236px` to `336px`, both stayed put under a horizontal scroll, and a reload
-sent straight after a second drag came back at 320 px with both pins. Pins and width were reset after.
+`last_name` from `left: 236px` to `336px`, both stayed put under a horizontal scroll, and a second drag
+set `npi` to 320 px, read just before a reload sent straight after it; the page came back at 320 px
+with both pins. Pins and width were reset after.
 
 **The server-action guard.** Both probes, by `curl` from the laptop, answered 400 with `default-src
 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and body `Bad request`;
 `/ecs/dat-prod-spa` held exactly two `request: refused a server-action request (POST)` lines, and the
 `?"Server Reference" ?"Server Action"` filter over the same window returned 0.
 
-**File-ops wording.** In `agriffith/owed1129_ren/`: renaming folder `f1` showed *Renaming f1* and
-notified *Renamed "f1" to "f1_renamed".*; a plain move of folder `f5` into `dest` showed *Moving f5*
-and notified *Moved 1 item to "dest".*; a copy notified *Copied 1 item to "dest".*; a send of folder
-`f3` to `spec248_slot_check` notified *Sent "f3" (2 files) to space "spec248_slot_check".* and the
-recipient side its own line. **A rename onto an existing folder whose files do not clash merges and
-reports success**: `f2` renamed to `f3` notified *Renamed "f2" to "f3".* Only a name clash collides:
-`f5` holding `up1129_03.csv`, renamed onto `f3` holding the same name, notified *"f5" - something by
-that name is already there. Please choose a different name, or move what is there first.*
+**File-ops wording.** Folders `f1`, `f2`, `f3` and `dest` under `agriffith/owed1129_ren/`, one
+small CSV each, in this order. Renaming `f1` showed *Renaming f1* and notified *Renamed "f1" to
+"f1_renamed".* **A rename onto an existing folder whose files do not clash merges and reports
+success**: `f2` (holding `up1129_02.csv`) renamed to `f3` (holding `up1129_03.csv`) notified
+*Renamed "f2" to "f3".* Only a name clash collides: a new `owed1129_ren/f5/` holding `up1129_03.csv`,
+renamed onto `owed1129_ren/f3/`, notified *"f5" - something by that name is already there. Please
+choose a different name, or move what is there first.* Then a plain move of `f5` into
+`owed1129_ren/dest/` showed *Moving f5* and notified *Moved 1 item to "dest".*; a copy of
+`f1_renamed` into `dest` notified *Copied 1 item to "dest".*; and a send of `f3` to
+`spec248_slot_check` notified *Sent "f3" (2 files) to space "spec248_slot_check".*, with the
+recipient side its own line. Asked in chat, Andrew decided a rename onto a sibling's name should be
+refused while Copy and Move keep merging; that fix was proposed as its own session.
 
 **The drag that ends on the backdrop.** Control first: a drag from inside an injected plain `<input>`
 released past its edge onto the page left the selection at 2–16. In Rename for
 `owed1129_ren/dest/up1129_04.csv`, a drag from inside the name field kept inside the dialog left 1–9;
 the same drag released over the backdrop left the dialog open but the selection **collapsed to 9–9,
-on two drags**. A plain click on the backdrop closed it.
+on two drags**. A plain click on the backdrop closed it. The fix was proposed as its own session.
 
 **The emptied spaces.** After deleting both throwaway spaces: an in-page `delete` of `owed1129_a` as
 its original owner was accepted by the API (200) and refused by the plane at authorize,
@@ -90,11 +98,24 @@ JSON. Loading Query read it as empty and wrote nothing; the next Run read it, co
 order; the history then parsed with one entry. The 409 PUT on every Query load is the saved-queries
 folder marker's create-only write, by design.
 
+**Data quality and a table build, to reach those planes.** From Files, **Check data quality** on
+`agriffith/up1129_spec271/` notified *Data quality check on "agriffith/up1129_spec271/" finished*,
+and **Create table** on the same folder notified *Table "up1129_spec271" is ready to query in
+"agriffith".* One **Mark read** ran the notifications writer.
+
 **CLI reads.** No `dat-prod` function was Inactive before any run (the fleet was redeployed on
 2026-11-20). The busiest ten-minute window on `dat-prod-logs.fifo` across the 63-day retention was
-1,049 messages. Cold starts after the sweep's gestures, from `Init Duration` on `REPORT` lines, with
-zero `ImportModuleError` or `No module named` lines anywhere: every file-ops, file-send, table-share,
-shared-space, data-quality, table-builder and notifications-writer function that ran. Today's swept
+1,049 messages. Cold starts after the sweep's gestures, from `Init Duration` on `REPORT` lines since
+20:55Z, with zero `ImportModuleError` or `No module named` lines anywhere. File-ops: validate-authorize,
+acquire-lock, inspect-source, build-transfer-manifest, check-destinations, copy-objects,
+collect-transfer-results, delete-source, finalise-outcomes, release-lock, notify. File-send:
+validate-authorize, inspect-source, check-target-absent, build-transfer-manifest, copy-objects,
+collect-transfer-results, notify. Table-share: validate-authorize, inspect-source, check-target-absent,
+build-transfer-manifest, collect-transfer-results. Shared-space: validate, create, delete,
+notify-failure. Data quality: validate-authorize, inspect-source, byte-scan, create-temp-tables,
+start-profile-query, check-query, assemble-report, drop-temp-tables. Table-builder: validate-authorize,
+inspect-source, check-table-absent, infer-schema, execute-ddl, release-refresh-lock. Notifications
+writer: two cold starts in 20 invocations. Today's swept
 API log, 814 records with 74 `key_length` presign mints: zero bearer, JWT, email, `X-Amz-Signature`,
 `X-Amz-Credential`, `X-Amz-Security-Token`, `x-amz-security-token`, `AWSAccessKeyId`, `Signature=`,
 `"recipients"` or object-key hits. Its one `tableShare.enqueue` `span.end` carries `route_id`,
