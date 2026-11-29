@@ -156,6 +156,19 @@ describe('the values list', () => {
     expect(screen.queryByRole('group', {name: ALSO_SELECTED})).not.toBeInTheDocument();
   });
 
+  it('keeps a text column’s 1 and 1.0 apart, since they are different cells', () => {
+    render({
+      listing: ready([
+        {value: '1', count: 4},
+        {value: '1.0', count: 2}
+      ]),
+      selection: {values: ['1'], includesNull: false}
+    });
+
+    expect(screen.getByRole('checkbox', {name: '1, 4 rows'})).toBeChecked();
+    expect(screen.getByRole('checkbox', {name: '1.0, 2 rows'})).not.toBeChecked();
+  });
+
   // A thousand checkboxes take seconds to draw under a full suite; queried by label, since a role
   // query computes every box's accessible name.
   it('redraws only the row a tick changes, with 1,000 listed and 500 ticked', {timeout: 20_000}, async () => {

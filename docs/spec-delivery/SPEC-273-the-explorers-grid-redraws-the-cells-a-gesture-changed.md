@@ -56,6 +56,7 @@ exactly once. Every failure below is the count or the value named, not a crash.
 | The flush on mount | the mount state was not in storage before any timer |
 | `ValueRow`'s memo, or a handler built per render | `ValueRow` rendered 1,000, expected 1 |
 | `valueKey` keying a number by its text | the listing's `10.0` was not ticked for the filter's `10` |
+| `valueKey` keying by number on any column | a text column's `1.0` was ticked for `1` (found by the execution review; unguarded at base too) |
 | `openTab` rebuilt on each change | the identity case: `openTab` changed |
 
 Two changes no test can fail. `useExplorationTabs` now syncs `openCount` in a layout effect, which
