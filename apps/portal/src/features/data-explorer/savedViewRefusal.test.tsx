@@ -10,6 +10,7 @@ import {listSavedQueries, readSavedQuery} from '../saved-queries/savedQueries.se
 import {readExplorationTabsState} from './explorationTabs';
 import {buildSavedView} from './savedView';
 import {fullExploration, renderedSql, renderExplorer, savedFile, savedFileText} from './savedView.testkit';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 vi.mock('../catalog/glue.service', () => ({getDatabase: vi.fn(), listTables: vi.fn()}));
 vi.mock('../catalog/athena.service', async (importOriginal) => ({
@@ -97,6 +98,7 @@ describe('a saved query that cannot reopen as a view', () => {
 
     const dialog = await screen.findByRole('alertdialog', {name: 'Can’t be opened as a view'});
     expect(within(dialog).getByText(message)).toBeInTheDocument();
+    flushStoredTabs();
     expect(readExplorationTabsState('alice')?.tabs ?? []).toHaveLength(0);
     expect(runQuery).not.toHaveBeenCalled();
   });

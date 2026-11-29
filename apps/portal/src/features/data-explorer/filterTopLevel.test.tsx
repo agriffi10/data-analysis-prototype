@@ -11,6 +11,7 @@ import {getDatabase, listTables} from '../catalog/glue.service';
 import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.service';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationTabsState, FilterItem} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // The single-filter surfaces — a column's menu, its value dialog, Filter by value…, and Order
 // and filter — edit a column's TOP-LEVEL conditions and never reach into a group, and each surface
@@ -54,6 +55,7 @@ function seedTab(filters: FilterItem[]) {
 }
 
 function storedFilters(): FilterItem[] {
+  flushStoredTabs();
   return (JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '{}') as ExplorationTabsState).tabs[0].exploration.query
     .filters;
 }

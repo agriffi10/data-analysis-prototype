@@ -6,6 +6,7 @@ import {EXPLORATION_TABS_STORAGE_PREFIX} from './dataExplorer.constants';
 import {newExploration} from './exploration';
 import type {QueryState} from '../catalog/catalog.types';
 import type {AwaitingRun, ColumnFilter, ExplorationTab, ExplorationTabsState, Grouping} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 /**
  * The Athena stand-in the values-listing suites share.
@@ -228,12 +229,14 @@ export function seedTabs(tabs: SeededTab[], activeTabId = tabs[0].id): void {
 }
 
 /**
- * A tab as the workspace last stored it, ledger and history included.
+ * A tab as the workspace last stored it, ledger and history included, after a flush, so a write
+ * still pending is read rather than missed.
  *
  * @param id - The tab's id.
  * @returns The stored tab.
  */
 export function storedTab(id: string): ExplorationTab {
+  flushStoredTabs();
   const raw = sessionStorage.getItem(`${EXPLORATION_TABS_STORAGE_PREFIX}${USERNAME}`) ?? '{"tabs":[]}';
   const tab = (JSON.parse(raw) as ExplorationTabsState).tabs.find((candidate) => candidate.id === id);
   if (!tab) throw new Error(`No stored tab ${id}.`);

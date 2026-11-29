@@ -14,6 +14,7 @@ import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.servi
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationTabsState} from './dataExplorer.types';
 import {chooseExplorationOption} from './explorationOptions.testkit';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // SPEC-184 FR-001–FR-004 and FR-007, driven through the real workspace. The claim that
 // carries the whole spec is a NEGATIVE one, and it is asserted by COUNT: every gesture in
@@ -67,6 +68,7 @@ function seedTab() {
 }
 
 function storedFormatting() {
+  flushStoredTabs();
   const raw = sessionStorage.getItem(`${EXPLORATION_TABS_STORAGE_PREFIX}alice`) ?? '{}';
   return JSON.parse(raw).tabs?.[0]?.exploration?.presentation?.formatting;
 }

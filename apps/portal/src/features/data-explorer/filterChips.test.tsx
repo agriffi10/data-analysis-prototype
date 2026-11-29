@@ -9,6 +9,7 @@ import {getDatabase, listTables} from '../catalog/glue.service';
 import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.service';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ColumnFilter, ExplorationTabsState, FilterItem} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // The applied filter, shown as chips beside Filter rows: one per top-level item, a group worded in
 // the brackets its statement carries. A chip's remove is one apply, so it is one execution and one
@@ -60,6 +61,7 @@ function sqlsRun(): string[] {
 }
 
 function persistedPast(): number {
+  flushStoredTabs();
   const state = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '{}') as ExplorationTabsState;
   return state.tabs[0].history.past.length;
 }

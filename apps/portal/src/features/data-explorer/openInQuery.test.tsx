@@ -11,6 +11,7 @@ import {getDatabase, listTables} from '../catalog/glue.service';
 import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.service';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationTabsState} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // The Explorer half of *Open in Query*: the statement the disclosure shows leaves in router state,
 // never in the URL, and the exploration it came from is untouched when the user comes back.
@@ -67,6 +68,7 @@ function seedTab(expression: string | null = null) {
 
 /** What the round trip must leave alone, read from where the workspace keeps it. */
 function persistedTab() {
+  flushStoredTabs();
   const [tab] = (JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '{}') as ExplorationTabsState).tabs;
   return {query: tab.exploration.query, presentation: tab.exploration.presentation, history: tab.history};
 }

@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, type RefObject} from 'react';
+import {memo, useEffect, useMemo, useRef, type RefObject} from 'react';
 import {cx} from '../../lib/cx';
 import {CellValue} from './CellValue';
 import {cellText} from './cellText';
@@ -6,11 +6,12 @@ import {ROW_NUMBER_COLUMN_WIDTH} from './dataExplorer.constants';
 import {ExplorationGridHeader} from './ExplorationGridHeader';
 import {COLUMN_MENU_TRIGGER_ATTRIBUTE, type ColumnQueryActions} from './ColumnFilterMenu';
 import type {FilterOperator} from './dataExplorer.types';
-import type {GridColumn, UseColumnGeometryResult} from './useColumnGeometry';
-import type {PageFormatting} from './formatting';
+import type {GridColumn, RowColumn, UseColumnGeometryResult} from './useColumnGeometry';
+import type {CellFormat, PageFormatting, TransformedValue} from './formatting';
 import {CURSOR_CELL_ATTRIBUTE} from './useCellSelection';
 import {GRID_SCROLL_BOX_ATTRIBUTE} from './menuAlign';
 import type {UseCellSelectionResult} from './useCellSelection';
+import type {CellRef} from './dataExplorer.types';
 
 export type ExplorationGridProps = {
   /** Visible columns in display order. */
@@ -91,17 +92,22 @@ export function ExplorationGrid({
   // Sticky offsets for the pinned block: each pinned column sits after the row-number
   // column and every pinned column before it. Computed from widths rather than measured,
   // because the widths ARE the layout here (`table-fixed` + an explicit `<colgroup>`).
-  const offsets = useMemo(
-    () =>
-      columns.map((column, position) =>
-        column.pinned
-          ? columns
-              .slice(0, position)
-              .reduce((left, before) => (before.pinned ? left + before.width : left), ROW_NUMBER_COLUMN_WIDTH)
-          : 0
-      ),
-    [columns]
-  );
+  //
+  // Keyed on the pinned widths alone, carried as a string, so dragging an unpinned column keeps
+  // the array and the rows that read it are not redrawn.
+  const rowColumns = geometry.visibleRowColumns;
+  const pinnedWidths = columns
+    .filter((column) => column.pinned)
+    .map((column) => column.width)
+    .join(',');
+  const offsets = useMemo(() => {
+    const widths = pinnedWidths === '' ? [] : pinnedWidths.split(',').map(Number);
+    // Where the n-th pinned column starts: the row numbers, then every pinned column before it.
+    const starts = widths.reduce((acc, width) => [...acc, (acc.at(-1) ?? 0) + width], [ROW_NUMBER_COLUMN_WIDTH]);
+    return rowColumns.map((column, position) =>
+      column.pinned ? starts[rowColumns.slice(0, position).filter((before) => before.pinned).length] : 0
+    );
+  }, [rowColumns, pinnedWidths]);
 
   return (
     <div
@@ -161,75 +167,136 @@ export function ExplorationGrid({
         {/* Array-index keys: result rows are plain strings with no identity, and the whole
             body is replaced on every page and every execution. */}
         <tbody>
-          {rows.map((row, rowIndex) => (
-            <tr
-              key={rowIndex}
-              className="group h-10 font-mono text-sm hover:bg-surface-2">
-              <th
-                scope="row"
-                onClick={() => selection.selectRow(rowIndex)}
-                className={cx(
-                  'sticky left-0 z-10 cursor-pointer truncate border-b border-border-2 bg-surface px-3 text-left text-xs font-normal text-text-3 group-last:border-0 group-hover:bg-surface-2',
-                  // The band's own tint is faint by design (it is the hover shade), so the
-                  // BOUNDARY carries a rule as well — colour is never the only thing marking
-                  // it. Suppressed on the first row, where it would only double the header's
-                  // own border.
-                  rowIndex > 0 && formatting.bandStarts[rowIndex] && 'border-t-2 border-t-border'
-                )}>
-                {rangeStart + rowIndex}
-              </th>
-              {columns.map((column, position) => {
-                const selected = selection.isSelected(rowIndex, column.name);
-                const cursor = selection.isCursor(rowIndex, column.name);
-                const format = formatting.formats[rowIndex]?.[column.name];
-                return (
-                  <td
-                    key={column.name}
-                    // Explicit, though a `td` inside `role="grid"` maps to `gridcell`
-                    // anyway: the mapping is one HTML-AAM lookup deep and several
-                    // accessibility APIs (and the test renderer) resolve `td` statically
-                    // as `cell`, which is a different role with no selected state.
-                    role="gridcell"
-                    // The grid is a SINGLE tab stop: only the cursor cell is tabbable and
-                    // the Arrow keys move within, which is what `role="grid"` promises —
-                    // a hundred cells in the tab order is not a grid, it is a maze.
-                    tabIndex={cursor ? 0 : -1}
-                    {...{[CURSOR_CELL_ATTRIBUTE]: cursor ? 'true' : undefined}}
-                    aria-selected={selected}
-                    onMouseDown={(e) =>
-                      selection.selectCell(
-                        {row: rowIndex, column: column.name},
-                        {shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey}
-                      )
-                    }
-                    style={{
-                      ...(column.pinned ? {left: offsets[position]} : {}),
-                      color: format?.color,
-                      // THE SELECTION WINS. An inline background beats the class that
-                      // paints a selected cell, so a formatted grid would be one a user
-                      // cannot see their own selection in — and the selection is what the
-                      // Calc panel aggregates. `aria-selected` says so either way.
-                      backgroundColor: selected ? undefined : format?.backgroundColor
-                    }}
-                    className={cx(
-                      'truncate border-b border-border-2 px-3 group-last:border-0 focus:outline-none',
-                      rowIndex > 0 && formatting.bandStarts[rowIndex] && 'border-t-2 border-t-border',
-                      column.pinned && 'sticky z-10 bg-surface group-hover:bg-surface-2',
-                      selected && 'bg-accent-soft',
-                      cursor && 'ring-2 ring-inset ring-accent'
-                    )}
-                    title={cellText(row[column.index] ?? null)}>
-                    <CellValue
-                      value={row[column.index] ?? null}
-                      transformed={formatting.transformed[rowIndex]?.[column.name]}
-                    />
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
+          {rows.map((row, rowIndex) => {
+            const share = selection.rowSelection(rowIndex);
+            return (
+              <ExplorationGridRow
+                key={rowIndex}
+                row={row}
+                rowIndex={rowIndex}
+                rowNumber={rangeStart + rowIndex}
+                columns={rowColumns}
+                offsets={offsets}
+                format={formatting.formats[rowIndex]}
+                transformed={formatting.transformed[rowIndex]}
+                bandStart={rowIndex > 0 && Boolean(formatting.bandStarts[rowIndex])}
+                selected={share.selected}
+                cursor={share.cursor}
+                onSelectCell={selection.selectCell}
+                onSelectRow={selection.selectRow}
+              />
+            );
+          })}
         </tbody>
       </table>
     </div>
   );
 }
+
+type ExplorationGridRowProps = {
+  /** The row's values, in the execution's column order. */
+  row: (string | null)[];
+  /** Position on the page, which is what the selection addresses. */
+  rowIndex: number;
+  /** 1-based number shown in the row header. */
+  rowNumber: number;
+  /** Visible columns in display order, without widths. */
+  columns: RowColumn[];
+  /** Sticky left offset per visible column; 0 for an unpinned one. */
+  offsets: number[];
+  format: Record<string, CellFormat> | undefined;
+  transformed: Record<string, TransformedValue> | undefined;
+  /** The row opens a band, so it carries the band's rule. */
+  bandStart: boolean;
+  /** The row's selected positions, as `RowSelection.selected`. */
+  selected: string;
+  /** The cursor's position in this row, or -1. */
+  cursor: number;
+  onSelectCell: UseCellSelectionResult['selectCell'];
+  onSelectRow: (row: number) => void;
+};
+
+/**
+ * One result row, memoised so a gesture redraws only the rows it changed.
+ *
+ * Every prop keeps its identity across a column drag, a cursor move in another row and a
+ * presentation-only edit: the widths reach the cells through the `<colgroup>`, and the selection
+ * arrives as primitives, so a row whose share did not change compares equal.
+ */
+const ExplorationGridRow = memo(function ExplorationGridRow({
+  row,
+  rowIndex,
+  rowNumber,
+  columns,
+  offsets,
+  format: rowFormat,
+  transformed,
+  bandStart,
+  selected,
+  cursor,
+  onSelectCell,
+  onSelectRow
+}: ExplorationGridRowProps) {
+  const selectedPositions = new Set(selected === '' ? [] : selected.split(',').map(Number));
+  return (
+    <tr className="group h-10 font-mono text-sm hover:bg-surface-2">
+      <th
+        scope="row"
+        onClick={() => onSelectRow(rowIndex)}
+        className={cx(
+          'sticky left-0 z-10 cursor-pointer truncate border-b border-border-2 bg-surface px-3 text-left text-xs font-normal text-text-3 group-last:border-0 group-hover:bg-surface-2',
+          // The band's own tint is faint by design (it is the hover shade), so the
+          // BOUNDARY carries a rule as well — colour is never the only thing marking
+          // it. Suppressed on the first row, where it would only double the header's
+          // own border.
+          bandStart && 'border-t-2 border-t-border'
+        )}>
+        {rowNumber}
+      </th>
+      {columns.map((column, position) => {
+        const isSelected = selectedPositions.has(position);
+        const isCursor = cursor === position;
+        const format = rowFormat?.[column.name];
+        const cell: CellRef = {row: rowIndex, column: column.name};
+        return (
+          <td
+            key={column.name}
+            // Explicit, though a `td` inside `role="grid"` maps to `gridcell`
+            // anyway: the mapping is one HTML-AAM lookup deep and several
+            // accessibility APIs (and the test renderer) resolve `td` statically
+            // as `cell`, which is a different role with no selected state.
+            role="gridcell"
+            // The grid is a SINGLE tab stop: only the cursor cell is tabbable and
+            // the Arrow keys move within, which is what `role="grid"` promises —
+            // a hundred cells in the tab order is not a grid, it is a maze.
+            tabIndex={isCursor ? 0 : -1}
+            {...{[CURSOR_CELL_ATTRIBUTE]: isCursor ? 'true' : undefined}}
+            aria-selected={isSelected}
+            onMouseDown={(e) => onSelectCell(cell, {shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey})}
+            style={{
+              ...(column.pinned ? {left: offsets[position]} : {}),
+              color: format?.color,
+              // THE SELECTION WINS. An inline background beats the class that
+              // paints a selected cell, so a formatted grid would be one a user
+              // cannot see their own selection in — and the selection is what the
+              // Calc panel aggregates. `aria-selected` says so either way.
+              backgroundColor: isSelected ? undefined : format?.backgroundColor
+            }}
+            className={cx(
+              'truncate border-b border-border-2 px-3 group-last:border-0 focus:outline-none',
+              bandStart && 'border-t-2 border-t-border',
+              column.pinned && 'sticky z-10 bg-surface group-hover:bg-surface-2',
+              isSelected && 'bg-accent-soft',
+              isCursor && 'ring-2 ring-inset ring-accent'
+            )}
+            title={cellText(row[column.index] ?? null)}>
+            <CellValue
+              value={row[column.index] ?? null}
+              transformed={transformed?.[column.name]}
+            />
+          </td>
+        );
+      })}
+    </tr>
+  );
+});

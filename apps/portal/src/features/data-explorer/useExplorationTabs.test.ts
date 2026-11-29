@@ -1,7 +1,12 @@
 import {act, renderHook} from '@testing-library/react';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {withFakeTimers} from '../../test/fakeTimers';
 import {useExplorationTabs} from './useExplorationTabs';
-import {EXPLORATION_TABS_MAX, EXPLORATION_TABS_STORAGE_PREFIX} from './dataExplorer.constants';
+import {
+  EXPLORATION_TABS_MAX,
+  EXPLORATION_TABS_PERSIST_DELAY_MS,
+  EXPLORATION_TABS_STORAGE_PREFIX
+} from './dataExplorer.constants';
 import {FILTER_OPERATORS, operatorTakesValue, operatorTakesValues} from './explorationQueryOps';
 import type {ExplorationSource} from './dataExplorer.types';
 
@@ -111,7 +116,8 @@ describe('useExplorationTabs — persistence (FR-008 AC2/AC3)', () => {
     act(() => {
       first.result.current.openTab(TABLE, {label: 'Q3 orders'});
     });
-    expect(sessionStorage.getItem(KEY)).toBeTruthy();
+    first.unmount();
+    expect(sessionStorage.getItem(KEY)).toContain('Q3 orders');
 
     // A fresh hook is what a reload looks like to this module.
     const second = setup();
@@ -313,6 +319,7 @@ describe('useExplorationTabs — persistence (FR-008 AC2/AC3)', () => {
     act(() => {
       first.result.current.openTab(TABLE);
     });
+    first.unmount();
     const stored = sessionStorage.getItem(KEY) as string;
 
     sessionStorage.clear();
@@ -680,5 +687,93 @@ describe('useExplorationTabs — a statement tab’s remembered columns', () => 
 
     act(() => result.current.setTabSourceColumns(sqlId, [...COLUMNS]));
     expect(result.current.tabs).toBe(recorded);
+  });
+});
+
+describe('useExplorationTabs — when the tabs reach session storage', () => {
+  const storedLabels = () =>
+    (JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as {tabs: {label: string}[]} | null)?.tabs.map((t) => t.label);
+  // jsdom queues a timer of its own behind a storage write; one millisecond lets it run, so what
+  // `getTimerCount` counts afterwards is the hook's.
+  const settleStorage = () => act(() => void vi.advanceTimersByTime(1));
+
+  it('writes the mount state at once, and later changes once, a delay after the first', async () => {
+    await withFakeTimers(async () => {
+      const {result} = setup();
+      expect(storedLabels()).toEqual([]);
+
+      act(() => {
+        result.current.openTab(TABLE, {label: 'first'});
+        result.current.openTab(OTHER, {label: 'second'});
+      });
+      act(() => void vi.advanceTimersByTime(EXPLORATION_TABS_PERSIST_DELAY_MS - 1));
+      expect(storedLabels()).toEqual([]);
+      act(() => void vi.advanceTimersByTime(1));
+
+      expect(storedLabels()).toEqual(['first', 'second']);
+    });
+  });
+
+  it('writes what is pending as it unmounts under StrictMode, and an action after that writes nothing and leaves no timer', async () => {
+    await withFakeTimers(async () => {
+      const {result, unmount} = renderHook(() => useExplorationTabs('alice'), {reactStrictMode: true});
+      const {openTab} = result.current;
+      act(() => {
+        openTab(TABLE, {label: 'kept'});
+      });
+      unmount();
+      settleStorage();
+      expect(storedLabels()).toEqual(['kept']);
+      expect(vi.getTimerCount()).toBe(0);
+      const writes = vi.spyOn(Storage.prototype, 'setItem');
+
+      act(() => {
+        openTab(OTHER, {label: 'late'});
+      });
+      act(() => void vi.advanceTimersByTime(EXPLORATION_TABS_PERSIST_DELAY_MS));
+
+      expect(writes).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(storedLabels()).toEqual(['kept']);
+      writes.mockRestore();
+    });
+  });
+
+  it('writes a change made under one username to that user’s key when the username changes', async () => {
+    await withFakeTimers(async () => {
+      const {result, rerender} = renderHook(({username}) => useExplorationTabs(username), {
+        initialProps: {username: 'alice'}
+      });
+      act(() => {
+        result.current.openTab(TABLE, {label: 'alice’s'});
+      });
+
+      rerender({username: 'bob'});
+
+      expect(storedLabels()).toEqual(['alice’s']);
+    });
+  });
+
+  it('keeps every action’s identity across a change', () => {
+    const {result} = setup();
+    const before = {...result.current};
+
+    act(() => {
+      result.current.openTab(TABLE);
+    });
+
+    const actions = [
+      'openTab',
+      'closeTab',
+      'setActiveTab',
+      'updateActiveExploration',
+      'updateTab',
+      'recordScan',
+      'setTabSavedQuery',
+      'releaseHold',
+      'setTabSourceColumns'
+    ] as const;
+    expect(result.current.tabs).toHaveLength(1);
+    for (const action of actions) expect(result.current[action], action).toBe(before[action]);
   });
 });

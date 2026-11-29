@@ -3,7 +3,7 @@ type: Spec
 id: SPEC-273
 title: "The Explorer's Grid Redraws the Cells a Gesture Changed"
 description: "Narrows what a column drag, a cursor move, a presentation edit and a tick in the value picker cost in the Data Explorer: none redraws a cell it did not change, none re-renders the statement, and the tabs are written to session storage once per pause."
-spec_status: Draft
+spec_status: Completed
 depends_on: [SPEC-272]
 arc: render-scope
 arc_order: 3
@@ -148,7 +148,8 @@ Every criterion below that names the delay is decided on a fake clock (`src/test
 
 **Existing suites change in how they read storage, and in nothing they assert.** A suite that reads
 the tabs' storage after a gesture now reads it after a flush: the fake clock advanced past the
-delay, or the workspace unmounted. `useExplorationTabs.test.ts`, `heldTab.test.tsx`,
+delay, the workspace unmounted, or the window's `pagehide` dispatched (`explorationTabs.testkit.ts`'
+`flushStoredTabs`, which every reader of the stored tabs calls first). `useExplorationTabs.test.ts`, `heldTab.test.tsx`,
 `filterBuilder.test.tsx` and `formattingUi.test.tsx` are known to; every other suite that reads
 `EXPLORATION_TABS_STORAGE_PREFIX` is checked the same way. **A negative read flushes first.** An
 assertion that something was not stored passes for the wrong reason while a write is merely
@@ -208,6 +209,12 @@ rowSelection: (row: number) => {
 export type RowColumn = Pick<GridColumn, 'name' | 'type' | 'index' | 'pinned' | 'hidden'>;
 // Added to UseColumnGeometryResult: the same array while only widths change.
 rowColumns: RowColumn[];
+/** `rowColumns` without the hidden ones, by the same rule. */
+visibleRowColumns: RowColumn[];
+
+// src/features/data-explorer/columnValues.ts
+/** Equal keys exactly when `sameValue` says the two values are equal. */
+export function valueKey(valueKind: FilterValueKind, value: string): string;
 ```
 
 ## File & Folder Structure
@@ -222,7 +229,10 @@ apps/portal/src/features/data-explorer/
 ├── DataExplorerWorkspace.tsx        (a stable onPresentationChange)
 ├── ExplorationResultsRegion.tsx     (memoised visible names; formatting from the width-free list)
 ├── FilterValuePicker.tsx            (a memoised ValueRow, a set for membership)
+├── columnValues.ts                  (valueKey, beside sameValue)
 ├── dataExplorer.constants.ts        (the delay)
+├── explorationTabs.testkit.ts       (flushStoredTabs, for the suites that read the stored tabs)
+├── explorationTabsPersistence.test.tsx (the coalesced storage, through the workspace)
 └── explorerRenderScope.test.tsx     (the budgets)
 ```
 

@@ -14,6 +14,7 @@ import {readExplorationTabsState} from './explorationTabs';
 import {chooseExplorationOption} from './explorationOptions.testkit';
 import {fullExploration, renderedSql, renderExplorer, savedFile, savedFileText} from './savedView.testkit';
 import type {SavedQuery} from '../saved-queries/savedQueries.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 vi.mock('../catalog/glue.service', () => ({getDatabase: vi.fn(), listTables: vi.fn()}));
 vi.mock('../catalog/athena.service', async (importOriginal) => ({
@@ -56,7 +57,10 @@ async function openFromDrawer(user: ReturnType<typeof renderExplorer>['user'], n
   await user.click(await within(drawer).findByRole('button', {name: `Open saved view ${name}`}));
 }
 
-const storedTab = () => readExplorationTabsState('alice')?.tabs.at(-1);
+const storedTab = () => {
+  flushStoredTabs();
+  return readExplorationTabsState('alice')?.tabs.at(-1);
+};
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -64,10 +64,14 @@ export function useExploration(
 
   // A description that cannot render is a caller bug, but it must not take the page down
   // with it — it surfaces as an error like any other, and no query is started.
+  // Memoised on the renderer's two arguments, never the exploration: a presentation edit is a new
+  // exploration object with the same source and query, and renders nothing.
+  const source = exploration?.source ?? null;
+  const query = exploration?.query ?? null;
   const rendered = useMemo((): {sql: string; error: null} | {sql: null; error: unknown} => {
-    if (!exploration) return {sql: null, error: null};
+    if (!source || !query) return {sql: null, error: null};
     try {
-      const sql = renderExplorationSql(exploration.source, exploration.query);
+      const sql = renderExplorationSql(source, query);
       // A statement over Athena's length limit is treated exactly like one that could not
       // render: no execution, and `sql` null — so *Generated SQL* shows its no-statement
       // sentence and *Save as query* refuses, rather than handing the user a file holding
@@ -77,7 +81,7 @@ export function useExploration(
     } catch (error) {
       return {sql: null, error};
     }
-  }, [exploration]);
+  }, [source, query]);
 
   const sql = rendered.sql;
 
