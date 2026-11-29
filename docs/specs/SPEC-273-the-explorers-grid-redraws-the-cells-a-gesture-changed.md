@@ -3,7 +3,7 @@ type: Spec
 id: SPEC-273
 title: "The Explorer's Grid Redraws the Cells a Gesture Changed"
 description: "Narrows what a column drag, a cursor move, a presentation edit and a tick in the value picker cost in the Data Explorer: none redraws a cell it did not change, none re-renders the statement, and the tabs are written to session storage once per pause."
-spec_status: Draft
+spec_status: Completed
 depends_on: [SPEC-272]
 arc: render-scope
 arc_order: 3
