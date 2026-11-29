@@ -7,7 +7,7 @@ import type {ServiceResult} from '../types/service.types';
  * The browser holds no token: the server keeps the session and attaches its ID token to every API
  * call, refreshing it first when it is near expiry. So an unforced call has nothing to do, and a forced
  * one posts `/auth/refresh`, which refreshes whatever the token's expiry. The name and the
- * `forceRefresh` argument are kept for the callers, which call it after a grant and ignore the result.
+ * `forceRefresh` argument are kept for the callers, which call it after a grant.
  * Never throws.
  *
  * @param forceRefresh - Refresh now, rather than leave it to the server's own schedule.

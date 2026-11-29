@@ -114,7 +114,8 @@ export function useConnections(username: string | null): UseConnectionsResult {
     // otherwise so we don't refetch the cache on a timer for no reason.
     refetchInterval: () => (Date.now() < reconcileUntil.current ? RECONCILE_POLL_MS : false),
     // The re-mint lives in the read, not in a consumer, so one read re-mints once however many
-    // components observe the list, and the list resolves only once the token carries the change.
+    // components observe the list, and the list resolves only once the re-mint has answered. The
+    // pending set is merged, not replaced, because a cancelled read's re-mint can answer last.
     queryFn: async (): Promise<SharedConnectionsCache> => {
       const user = username as string;
       const previous = queryClient.getQueryData<SharedConnectionsCache>(key);
@@ -124,7 +125,12 @@ export function useConnections(username: string | null): UseConnectionsResult {
       const changed = membershipChanges(previous, next, byUser.get(user) ?? new Set());
       if (changed.size > 0) {
         const minted = await getIdToken(true);
-        byUser.set(user, minted.success ? new Set() : changed);
+        const pending = new Set(byUser.get(user));
+        for (const name of changed) {
+          if (minted.success) pending.delete(name);
+          else pending.add(name);
+        }
+        byUser.set(user, pending);
       }
       return next;
     }

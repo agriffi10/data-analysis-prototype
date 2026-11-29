@@ -150,7 +150,7 @@ describe('useConnections (SPEC-052 FR-001)', () => {
     const {result} = renderHookWithProviders(() => useConnections('alice'));
     await waitFor(() => expect(mockForceRefresh).toHaveBeenCalledTimes(1));
 
-    // Until the token carries the claim, no consumer may see the space and read it.
+    // Until the re-mint answers, no consumer may see the space and read it.
     expect(result.current.connections.map((c) => c.database)).toEqual(['alice']);
     await act(async () => settle());
     await waitFor(() => expect(result.current.connections.map((c) => c.database)).toEqual(['alice', 'team']));
@@ -162,35 +162,52 @@ describe('useConnections (SPEC-052 FR-001)', () => {
     expect(mockForceRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('retries a failed re-mint on the next read, and re-mints when a space disappears', async () => {
-    const team = cache([{name: 'team', role: 'member', status: 'active'}]);
+  it('retries a failed re-mint on a later read, even when a cancelled read re-minted after it', async () => {
+    const x = {name: 'space_x', role: 'owner' as const, status: 'active' as const};
+    const y = {name: 'space_y', role: 'owner' as const, status: 'active' as const};
     mockRead
       .mockResolvedValueOnce({success: true, data: cache([])})
-      .mockResolvedValueOnce({success: true, data: team})
-      .mockResolvedValueOnce({success: true, data: team})
-      .mockResolvedValueOnce({success: true, data: team})
+      .mockResolvedValueOnce({success: true, data: cache([x])})
+      .mockResolvedValue({success: true, data: cache([x, y])});
+    let settleFirst: () => void = () => undefined;
+    mockForceRefresh
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (settleFirst = () => resolve({success: true, data: undefined})))
+      )
+      .mockResolvedValueOnce({success: false, error: {message: '', code: 'ApiUnavailable'}});
+    const {result} = renderHookWithProviders(() => useConnections('alice'));
+    await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
+
+    // A read shows space_x and starts a slow re-mint; a second create's reconcile cancels it, and the
+    // replacing read shows both spaces but its re-mint fails. Then the cancelled read's re-mint succeeds.
+    void result.current.rereadList();
+    await waitFor(() => expect(mockForceRefresh).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await result.current.reconcile();
+    });
+    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
+    await act(async () => settleFirst());
+
+    // That success covered space_x only, so space_y is still owed a re-mint.
+    await act(async () => {
+      await result.current.rereadList();
+    });
+    expect(mockForceRefresh).toHaveBeenCalledTimes(3);
+  });
+
+  it('re-mints when a space disappears, since its slot is cleared before its card', async () => {
+    mockRead
+      .mockResolvedValueOnce({success: true, data: cache([{name: 'team', role: 'member', status: 'active'}])})
       .mockResolvedValueOnce({success: true, data: cache([])});
     const {result} = renderHookWithProviders(() => useConnections('alice'));
     await waitFor(() => expect(result.current.listReadsSettled).toBe(1));
-    expect(mockForceRefresh).not.toHaveBeenCalled();
-
-    // The read that shows 'team' active re-mints, and the session store is down.
-    mockForceRefresh.mockResolvedValueOnce({success: false, error: {message: '', code: 'ApiUnavailable'}});
-    const reread = async () =>
-      act(async () => {
-        await result.current.rereadList();
-      });
-    await reread();
     expect(mockForceRefresh).toHaveBeenCalledTimes(1);
-    // The cache already shows it active, so only the remembered failure makes this read retry.
-    await reread();
-    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
-    await reread();
-    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
 
-    // Leaving clears the slot before the card goes, so the read without it re-mints.
-    await reread();
-    expect(mockRead).toHaveBeenCalledTimes(5);
-    expect(mockForceRefresh).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await result.current.rereadList();
+    });
+
+    expect(mockRead).toHaveBeenCalledTimes(2);
+    expect(mockForceRefresh).toHaveBeenCalledTimes(2);
   });
 });
