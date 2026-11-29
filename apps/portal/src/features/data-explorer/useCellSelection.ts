@@ -3,10 +3,11 @@ import type {CellRange, CellRef, CellSelection} from './dataExplorer.types';
 
 export type UseCellSelectionResult = {
   selection: CellSelection;
-  /** True when the cell is inside any selected range. */
-  isSelected: (row: number, column: string) => boolean;
-  /** True for the one cell that carries DOM focus and `tabIndex={0}`. */
-  isCursor: (row: number, column: string) => boolean;
+  /**
+   * One row's share of the selection, as primitives, so two equal shares are equal props and a
+   * memoised row the gesture did not change is not redrawn.
+   */
+  rowSelection: (row: number) => RowSelection;
   /** How many cells are selected — always over the LOADED page, never the whole result. */
   selectedCount: number;
   /** Pointer selection. Shift extends, Ctrl/Cmd toggles a discontiguous cell. */
@@ -17,6 +18,14 @@ export type UseCellSelectionResult = {
   selectRow: (row: number) => void;
   /** The grid's key handler: cursor movement, extension, Ctrl/Cmd+A and the Space selectors. */
   onKeyDown: (event: React.KeyboardEvent) => void;
+};
+
+/** One row's share of the selection. */
+export type RowSelection = {
+  /** The row's selected positions in the visible columns, ascending and comma-joined; '' when none. */
+  selected: string;
+  /** Position of the cursor in this row's visible columns, or -1 when the cursor is elsewhere. */
+  cursor: number;
 };
 
 /** Marks the cursor cell in the DOM, so focus can find it without a per-cell ref. */
@@ -85,30 +94,27 @@ export function useCellSelection(
     grid.current?.querySelector<HTMLElement>(`[${CURSOR_CELL_ATTRIBUTE}="true"]`)?.focus();
   }, [grid, selection]);
 
-  const columnIndex = useCallback((column: string) => columns.indexOf(column), [columns]);
+  // Built once per column set, so asking where a column sits is a lookup rather than a search of
+  // the list for every cell.
+  const positions = useMemo(() => new Map(columns.map((column, position) => [column, position])), [columns]);
+  const columnIndex = useCallback((column: string) => positions.get(column) ?? -1, [positions]);
 
-  const isSelected = useCallback(
-    (row: number, column: string): boolean => {
-      const index = columnIndex(column);
-      if (index === -1) return false;
-      return selection.ranges.some((range) => {
+  const rowSelection = useCallback(
+    (row: number): RowSelection => {
+      const selected = new Set<number>();
+      for (const range of selection.ranges) {
+        if (row < Math.min(range.from.row, range.to.row) || row > Math.max(range.from.row, range.to.row)) continue;
         const from = columnIndex(range.from.column);
         const to = columnIndex(range.to.column);
-        if (from === -1 || to === -1) return false;
-        return (
-          row >= Math.min(range.from.row, range.to.row) &&
-          row <= Math.max(range.from.row, range.to.row) &&
-          index >= Math.min(from, to) &&
-          index <= Math.max(from, to)
-        );
-      });
+        if (from === -1 || to === -1) continue;
+        for (let position = Math.min(from, to); position <= Math.max(from, to); position += 1) selected.add(position);
+      }
+      return {
+        selected: [...selected].sort((a, b) => a - b).join(','),
+        cursor: selection.cursor.row === row ? columnIndex(selection.cursor.column) : -1
+      };
     },
-    [columnIndex, selection.ranges]
-  );
-
-  const isCursor = useCallback(
-    (row: number, column: string) => sameCell(selection.cursor, {row, column}),
-    [selection.cursor]
+    [columnIndex, selection.cursor, selection.ranges]
   );
 
   const selectedCount = useMemo(() => {
@@ -266,8 +272,7 @@ export function useCellSelection(
 
   return {
     selection,
-    isSelected,
-    isCursor,
+    rowSelection,
     selectedCount,
     selectCell,
     selectColumn,

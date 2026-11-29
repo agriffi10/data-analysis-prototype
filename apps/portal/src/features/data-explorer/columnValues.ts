@@ -53,6 +53,22 @@ export function sameValue(valueKind: FilterValueKind, a: string, b: string): boo
 }
 
 /**
+ * A key under which two values are equal exactly when `sameValue` says they are, so membership
+ * can be a set lookup rather than a search.
+ *
+ * A bare number on a numeric column is keyed by its value, so `10` and `10.0` share a key; every
+ * other value by its text. Equal strings always share a key, and two bare numbers share one only
+ * when `Number` agrees, which is `sameValue`'s rule.
+ *
+ * @param valueKind - How the column's values reach the SQL.
+ * @param value - The value.
+ * @returns Its key.
+ */
+export function valueKey(valueKind: FilterValueKind, value: string): string {
+  return valueKind === 'number' && isBareNumeric(value) ? `n:${Number(value)}` : `s:${value}`;
+}
+
+/**
  * Why a listed value cannot be ticked, or null when it can.
  *
  * @param entry - The listed value.

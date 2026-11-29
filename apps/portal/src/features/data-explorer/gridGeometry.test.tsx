@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {renderWithProviders, USER_EVENT_OPTIONS} from '../../test/renderWithProviders';
 import {authenticated} from '../../test/authFixtures';
 import {DataExplorerWorkspace} from './DataExplorerWorkspace';
-import {EXPLORATION_TABS_STORAGE_PREFIX} from './dataExplorer.constants';
+import {EXPLORATION_TABS_STORAGE_PREFIX, ROW_NUMBER_COLUMN_WIDTH} from './dataExplorer.constants';
 import {LAST_COLUMN_REFUSAL} from './useColumnGeometry';
 import {newExploration} from './exploration';
 import {getDatabase, listTables} from '../catalog/glue.service';
@@ -243,6 +243,26 @@ describe('column geometry', () => {
 
     await user.click(within(await columnRow(user, 'status')).getByRole('button', {name: 'Pinned, unpin status'}));
     await waitFor(() => expect(headerNames()).toEqual(['id', 'total', 'status']));
+  });
+
+  it('moves every later pinned column’s sticky offset when a pinned column is widened', async () => {
+    seedTabs([{id: 't1', table: 'orders'}]);
+    const {user} = render();
+    await screen.findByRole('columnheader', {name: 'status'});
+    await user.click(within(await columnRow(user, 'id')).getByRole('button', {name: 'Pin id'}));
+    await user.click(within(await columnRow(user, 'total')).getByRole('button', {name: 'Pin total'}));
+    await waitFor(() =>
+      expect(screen.getByRole('gridcell', {name: '9.99'}).style.left).toBe(
+        `${ROW_NUMBER_COLUMN_WIDTH + DEFAULT_COLUMN_WIDTH}px`
+      )
+    );
+
+    fireEvent.keyDown(screen.getByRole('separator', {name: 'Resize column id'}), {key: 'ArrowRight'});
+
+    expect(screen.getByRole('gridcell', {name: '9.99'}).style.left).toBe(
+      `${ROW_NUMBER_COLUMN_WIDTH + DEFAULT_COLUMN_WIDTH + COLUMN_RESIZE_STEP_PX}px`
+    );
+    expect(screen.getByRole('gridcell', {name: '1'}).style.left).toBe(`${ROW_NUMBER_COLUMN_WIDTH}px`);
   });
 
   it('reorders a PINNED column within the pinned block', async () => {

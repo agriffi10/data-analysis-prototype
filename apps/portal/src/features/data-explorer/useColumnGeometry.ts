@@ -3,24 +3,30 @@ import {DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH} from '../catal
 import type {QueryColumn} from '../catalog/catalog.types';
 import type {ExplorationPresentation} from './dataExplorer.types';
 
-/** One column as the grid draws it: its identity, its data position and its geometry. */
-export type GridColumn = {
+/** One column without its width: what a row, the page's formatting and the selection read. */
+export type RowColumn = {
   /** The column's name — the geometry key, and what every action below takes. */
   name: string;
   /** Athena/Glue type, shown under the name. */
   type: string;
   /** Position in the row arrays, i.e. the EXECUTION's column order, not the display order. */
   index: number;
-  width: number;
   pinned: boolean;
   hidden: boolean;
 };
+
+/** One column as the grid draws it: its identity, its data position and its geometry. */
+export type GridColumn = RowColumn & {width: number};
 
 export type UseColumnGeometryResult = {
   /** Visible columns in display order: the pinned block, then the rest. */
   visible: GridColumn[];
   /** Every column in display order, hidden ones included — the Columns panel's list. */
   all: GridColumn[];
+  /** `all` without widths: the same array while only widths change, so what reads it is not redrawn by a drag. */
+  rowColumns: RowColumn[];
+  /** `visible` without widths, by the same rule. */
+  visibleRowColumns: RowColumn[];
   setWidth: (name: string, px: number) => void;
   resetWidth: (name: string) => void;
   toggleHidden: (name: string) => void;
@@ -73,12 +79,12 @@ export function useColumnGeometry(
 ): UseColumnGeometryResult {
   const {columnOrder, hiddenColumns, pinnedColumns, columnWidths} = presentation;
 
-  const all = useMemo((): GridColumn[] => {
-    const resolved = columns.map((column, index): GridColumn => ({
+  // Built without the widths, so a drag leaves this list, and everything derived from it, as it was.
+  const rowColumns = useMemo((): RowColumn[] => {
+    const resolved = columns.map((column, index): RowColumn => ({
       name: column.name,
       type: column.type,
       index,
-      width: columnWidths[column.name] ?? DEFAULT_COLUMN_WIDTH,
       pinned: pinnedColumns.includes(column.name),
       hidden: hiddenColumns.includes(column.name)
     }));
@@ -116,9 +122,16 @@ export function useColumnGeometry(
         return (pinnedRank.get(a.name) ?? 0) - (pinnedRank.get(b.name) ?? 0);
       });
     return [...pinned, ...ordered.filter((column) => !column.pinned)];
-  }, [columns, columnOrder, hiddenColumns, pinnedColumns, columnWidths]);
+  }, [columns, columnOrder, hiddenColumns, pinnedColumns]);
+
+  const all = useMemo(
+    (): GridColumn[] =>
+      rowColumns.map((column) => ({...column, width: columnWidths[column.name] ?? DEFAULT_COLUMN_WIDTH})),
+    [rowColumns, columnWidths]
+  );
 
   const visible = useMemo(() => all.filter((column) => !column.hidden), [all]);
+  const visibleRowColumns = useMemo(() => rowColumns.filter((column) => !column.hidden), [rowColumns]);
 
   const setWidth = useCallback(
     (name: string, px: number) => {
@@ -237,6 +250,8 @@ export function useColumnGeometry(
   return {
     visible,
     all,
+    rowColumns,
+    visibleRowColumns,
     setWidth,
     resetWidth,
     toggleHidden,

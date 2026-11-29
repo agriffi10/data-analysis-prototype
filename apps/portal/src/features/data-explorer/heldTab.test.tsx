@@ -7,6 +7,7 @@ import {EXPLORATION_TABS_STORAGE_PREFIX} from './dataExplorer.constants';
 import {readExplorationTabsState} from './explorationTabs';
 import {chooseExplorationOption} from './explorationOptions.testkit';
 import {fullExploration, renderExplorer} from './savedView.testkit';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 vi.mock('../catalog/glue.service', () => ({getDatabase: vi.fn(), listTables: vi.fn()}));
 vi.mock('../catalog/athena.service', async (importOriginal) => ({
@@ -100,6 +101,7 @@ describe('a held tab', () => {
 
     expect(await screen.findByRole('button', {name: 'Run'})).toBeInTheDocument();
     expect(runQuery).toHaveBeenCalledTimes(1);
+    flushStoredTabs();
     expect(readExplorationTabsState('alice')?.tabs[1].scannedByExecution).toEqual({});
   });
 
@@ -112,6 +114,7 @@ describe('a held tab', () => {
 
     await waitFor(() => expect(runQuery).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', {name: 'Run'})).not.toBeInTheDocument();
+    flushStoredTabs();
     expect(readExplorationTabsState('alice')?.tabs[0]).not.toHaveProperty('awaitingRun');
   });
 });

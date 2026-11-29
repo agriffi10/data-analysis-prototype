@@ -17,6 +17,7 @@ import {withFakeTimers} from '../../test/fakeTimers';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationTab, ExplorationTabsState} from './dataExplorer.types';
 import {chooseExplorationOption, explorationOption} from './explorationOptions.testkit';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // SPEC-183. Only the AWS boundary is mocked (react.md §21): the real workspace, the real
 // engine, the real `useSaveQuery`, the real `writeSavedQuery` and the real dialog all run —
@@ -337,14 +338,15 @@ describe('the tab remembers what it was saved as (FR-003)', () => {
     await saveAs(user, 'Monthly revenue');
     await waitFor(() => expect(stored).toHaveLength(1));
 
-    await waitFor(() =>
+    await waitFor(() => {
+      flushStoredTabs();
       expect(readExplorationTabsState('alice')?.tabs[0].savedQuery).toEqual({
         spaceId: 'personal',
         bucket: 'user-space',
         key: 'alice/saved_queries/Monthly revenue.sql',
         name: 'Monthly revenue'
-      })
-    );
+      });
+    });
     // AC4: the tab is still named for what it explores. A save does not rename it — that is
     // a behaviour of a tab whose whole identity is its buffer.
     expect(screen.getByRole('tab', {name: 'orders'})).toBeInTheDocument();

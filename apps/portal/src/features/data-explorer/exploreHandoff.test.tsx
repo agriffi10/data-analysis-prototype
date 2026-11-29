@@ -14,6 +14,7 @@ import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.servi
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationSource, ExplorationTab, ExplorationTabsState} from './dataExplorer.types';
 import type {TestRoute} from '../../test/renderWithProviders';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // The Explorer's half of *Explore in Data Explorer*: a statement arrives as router state, opens
 // ONE tab, re-runs, and leaves nothing behind in history for a reload or Back to act on again.
@@ -200,6 +201,7 @@ describe('a statement handed over from a Query result', () => {
 
     expect(await screen.findByRole('heading', {name: 'You don’t have access to that space'})).toBeInTheDocument();
     expect(runQuery).not.toHaveBeenCalled();
+    flushStoredTabs();
     expect(sessionStorage.getItem(`${EXPLORATION_TABS_STORAGE_PREFIX}alice`) ?? '').not.toContain(BODY);
   });
 

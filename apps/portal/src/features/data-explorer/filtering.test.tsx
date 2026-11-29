@@ -17,6 +17,7 @@ import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.servi
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import {ALSO_IN_THE_LIST} from './FilterValuesField';
 import type {ColumnFilter, ExplorationTabsState} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // SPEC-181 FR-001 and FR-002: the per-column header menu, and filtering by the focused
 // cell's value. Every assertion here is about the SQL that reaches Athena and about how
@@ -465,6 +466,7 @@ describe('the list operators from the menu', () => {
 
     await waitFor(() => expect(runQuery).toHaveBeenCalledTimes(2));
     expect(lastSql()).toContain(`WHERE ("note" IN ('a') OR "note" IS NULL)`);
+    flushStoredTabs();
     const stored = JSON.parse(sessionStorage.getItem(`${EXPLORATION_TABS_STORAGE_PREFIX}alice`) ?? '{}');
     expect(stored.tabs[0].history.past).toHaveLength(1);
   });

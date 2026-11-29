@@ -17,6 +17,7 @@ import {MAX_POLL_DURATION_MS, POLL_INTERVAL_MS} from '../catalog/catalog.constan
 import {withFakeTimers} from '../../test/fakeTimers';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationQuery, ExplorationTabsState} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // SPEC-181 FR-006, FR-007 and FR-008: the per-tab description history, Remove all, and
 // what every apply is reported to have cost.
@@ -73,6 +74,7 @@ function seedTab(
 }
 
 function storedHistory() {
+  flushStoredTabs();
   const raw = sessionStorage.getItem(`${EXPLORATION_TABS_STORAGE_PREFIX}alice`) ?? '{}';
   return (JSON.parse(raw) as ExplorationTabsState).tabs[0].history;
 }

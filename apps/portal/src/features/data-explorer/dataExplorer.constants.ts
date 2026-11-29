@@ -52,6 +52,15 @@ export const ROW_NUMBER_COLUMN_WIDTH = 56;
 export const EXPLORATION_TABS_STORAGE_PREFIX = 's3portal.dataExplorer.tabs.';
 
 /**
+ * How long a change to the tabs waits before it is written to session storage (ms).
+ *
+ * A column drag changes the tabs on every pointer move, and each write serialises every tab. The
+ * wait runs from the first unwritten change, so a drag still writes once per delay, and an unmount
+ * or a `pagehide` writes at once.
+ */
+export const EXPLORATION_TABS_PERSIST_DELAY_MS = 300;
+
+/**
  * How many previous query descriptions one tab remembers.
  *
  * A cap on a list of DESCRIPTIONS, not of result sets — each is a few hundred bytes and

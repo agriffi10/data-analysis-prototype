@@ -430,7 +430,12 @@ export function ExplorationResultsRegion({
   );
 
   const geometry = useColumnGeometry(columns, presentation, onPresentationChange);
-  const visibleNames = geometry.visible.map((column) => column.name);
+  // Memoised on the width-free list, so the selection's gestures keep their identity across a
+  // drag and a presentation edit, and the memoised rows that take them are not redrawn.
+  const visibleNames = useMemo(
+    () => geometry.visibleRowColumns.map((column) => column.name),
+    [geometry.visibleRowColumns]
+  );
   // Resolved against the EXECUTION's own columns, never `executionColumns`, which falls back to
   // the Glue schema before a result lands — a position in that fallback is a position in a
   // different list, and the plane resolves nothing.
@@ -460,8 +465,8 @@ export function ExplorationResultsRegion({
   // not always mounted and this is the only place holding all three inputs — and memoised
   // because it is recomputed on every cursor move.
   const selectedValues = useMemo(
-    () => selectedCellValues(selection.selection.ranges, geometry.visible, rows),
-    [selection.selection.ranges, geometry.visible, rows]
+    () => selectedCellValues(selection.selection.ranges, geometry.visibleRowColumns, rows),
+    [selection.selection.ranges, geometry.visibleRowColumns, rows]
   );
 
   // Resolved from the rows already on screen, which is the whole spec: every
@@ -478,14 +483,17 @@ export function ExplorationResultsRegion({
   // every other colour here is a CSS variable that re-resolves on its own.
   const {effective} = useTheme();
   const pageFormatting = useMemo(
-    () => computePageFormatting(presentation.formatting, geometry.all, rows, effective),
-    [presentation.formatting, geometry.all, rows, effective]
+    () => computePageFormatting(presentation.formatting, geometry.rowColumns, rows, effective),
+    [presentation.formatting, geometry.rowColumns, rows, effective]
   );
 
   const setFormatting = (update: Partial<FormattingState>) =>
     onPresentationChange((p) => ({...p, formatting: {...p.formatting, ...update}}));
 
-  const typeOf = useMemo(() => new Map(geometry.all.map((column) => [column.name, column.type])), [geometry.all]);
+  const typeOf = useMemo(
+    () => new Map(geometry.rowColumns.map((column) => [column.name, column.type])),
+    [geometry.rowColumns]
+  );
   const valueKindOf = (column: string) => filterValueKind(typeOf.get(column) ?? '');
 
   // The ONE reader every filter and sort surface asks first. Today it names exactly the appended

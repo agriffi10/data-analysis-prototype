@@ -11,6 +11,7 @@ import {getDatabase, listTables} from '../catalog/glue.service';
 import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.service';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationQuery, ExplorationTabsState, FilterItem} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // Filter rows: conditions and groups built by pointing, staged in a dialog, and applied as ONE
 // execution. Driven through the workspace, because the statement, the execution count and the
@@ -43,6 +44,7 @@ function seedTab(query: Partial<ExplorationQuery>) {
 }
 
 function stored(): {query: ExplorationQuery; past: number} {
+  flushStoredTabs();
   const state = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '{}') as ExplorationTabsState;
   return {query: state.tabs[0].exploration.query, past: state.tabs[0].history.past.length};
 }

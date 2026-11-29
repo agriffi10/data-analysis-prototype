@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react';
 import {useLocation, useNavigate} from '../../lib/navigation';
 import {useQueryClient} from '@tanstack/react-query';
 import {LoadingState} from '../../components/LoadingState';
@@ -35,7 +35,7 @@ import {useSourceColumns} from './useSourceColumns';
 import {emptyExplorationPresentation} from './exploration';
 import {tabBytesScanned} from './explorationTabs';
 import type {ExploreTarget} from './exploreSources';
-import type {Exploration, ExplorationSource} from './dataExplorer.types';
+import type {Exploration, ExplorationPresentation, ExplorationSource} from './dataExplorer.types';
 
 const EMPTY_PRESENTATION = emptyExplorationPresentation();
 
@@ -71,6 +71,14 @@ export function DataExplorerWorkspace() {
   );
 
   const tabs = useExplorationTabs(username);
+  // Stable, as the tab actions are: the update names no tab, and lands on whichever is active when
+  // it applies.
+  const {updateActiveExploration} = tabs;
+  const onPresentationChange = useCallback(
+    (update: (presentation: ExplorationPresentation) => ExplorationPresentation) =>
+      updateActiveExploration((e) => ({...e, presentation: update(e.presentation)})),
+    [updateActiveExploration]
+  );
   const [picking, setPicking] = useState(false);
   // Closing the last tab unmounts the strip that held focus; the picker takes its place and
   // takes the focus with it.
@@ -361,9 +369,7 @@ export function DataExplorerWorkspace() {
               // Presentation changes land the same way every other exploration edit does —
               // through the tab — so geometry survives paging and tab switches, and is
               // persisted with the tab it belongs to.
-              onPresentationChange={(update) =>
-                tabs.updateActiveExploration((e) => ({...e, presentation: update(e.presentation)}))
-              }
+              onPresentationChange={onPresentationChange}
               queryControls={queryControls}
               held={tabs.activeTab?.awaitingRun ?? null}
               onRun={() => tabs.activeTab && tabs.releaseHold(tabs.activeTab.id)}

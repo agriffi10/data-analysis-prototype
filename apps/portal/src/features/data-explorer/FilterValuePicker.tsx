@@ -1,4 +1,4 @@
-import {useId, useState, type RefObject} from 'react';
+import {memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject} from 'react';
 import {Button} from '../../components/Button';
 import {ErrorBanner} from '../../components/ErrorBanner';
 import {Input} from '../../components/Input';
@@ -6,7 +6,7 @@ import {REFUSED_CONTROL} from '../../components/fieldStyles';
 import {cx} from '../../lib/cx';
 import {CostIndicator} from './CostIndicator';
 import {EMPTY_DISPLAY, NULL_DISPLAY} from './cellText';
-import {ALSO_SELECTED, NO_VALUES_TO_LIST, refusalOf, sameValue, truncationNote} from './columnValues';
+import {ALSO_SELECTED, NO_VALUES_TO_LIST, refusalOf, truncationNote, valueKey} from './columnValues';
 import {operatorListsNull} from './explorationQueryOps';
 import {useColumnValues, type ColumnValuesListing} from './useColumnValues';
 import type {
@@ -16,6 +16,9 @@ import type {
   ValueSelection,
   ValuesNarrowing
 } from './dataExplorer.types';
+
+/** One empty list, so a listing with no entries yet is the same value on every render. */
+const NO_ENTRIES: ColumnValueCount[] = [];
 
 const displayOf = (value: string | null) => (value === null ? NULL_DISPLAY : value === '' ? EMPTY_DISPLAY : value);
 
@@ -64,33 +67,47 @@ export function FilterValueList({
   const [seenNull, setSeenNull] = useState(selection.includesNull);
   if (selection.includesNull && !seenNull) setSeenNull(true);
 
-  const entries = listing.status === 'ready' ? listing.entries : [];
+  const entries = listing.status === 'ready' ? listing.entries : NO_ENTRIES;
   const needle = search.trim().toLowerCase();
   const shown =
     needle === '' ? entries : entries.filter((entry) => displayOf(entry.value).toLowerCase().includes(needle));
-  const alsoSelected = seen.filter(
-    (value) => !entries.some((entry) => entry.value !== null && sameValue(valueKind, entry.value, value))
+  // Built once per listing and once per selection, so whether a value is listed or ticked is a
+  // lookup, never a search of the other list for every row.
+  const listedKeys = useMemo(
+    () => new Set(entries.flatMap((entry) => (entry.value === null ? [] : [valueKey(valueKind, entry.value)]))),
+    [entries, valueKind]
   );
+  const selectedKeys = useMemo(
+    () => new Set(selection.values.map((value) => valueKey(valueKind, value))),
+    [selection.values, valueKind]
+  );
+  const alsoSelected = seen.filter((value) => !listedKeys.has(valueKey(valueKind, value)));
   const nullAlsoSelected = seenNull && operatorListsNull(operator) && !entries.some((entry) => entry.value === null);
 
-  const isSelected = (value: string) => selection.values.some((selected) => sameValue(valueKind, selected, value));
+  const isSelected = (value: string) => selectedKeys.has(valueKey(valueKind, value));
   const entryTicked = (entry: ColumnValueCount) =>
     entry.value === null ? !operatorListsNull(operator) || selection.includesNull : isSelected(entry.value);
 
-  const toggleEntry = (entry: ColumnValueCount) => {
-    if (refusalOf(entry, valueKind, operator) !== null) return;
-    if (entry.value === null) {
-      onSelectionChange({...selection, includesNull: !selection.includesNull});
+  // Read by the rows' one stable handler at the moment of a tick. Set in a layout effect, so a
+  // click landing between a commit and its passive effects still sees the selection it shows.
+  const latest = useRef({selection, selectedKeys, valueKind, onSelectionChange});
+  useLayoutEffect(() => {
+    latest.current = {selection, selectedKeys, valueKind, onSelectionChange};
+  });
+  const toggleValue = useCallback((value: string | null) => {
+    const {selection: current, selectedKeys: ticked, valueKind: kind, onSelectionChange: report} = latest.current;
+    if (value === null) {
+      report({...current, includesNull: !current.includesNull});
       return;
     }
-    const value = entry.value;
-    onSelectionChange({
-      ...selection,
-      values: isSelected(value)
-        ? selection.values.filter((selected) => !sameValue(valueKind, selected, value))
-        : [...selection.values, value]
+    const key = valueKey(kind, value);
+    report({
+      ...current,
+      values: ticked.has(key)
+        ? current.values.filter((selected) => valueKey(kind, selected) !== key)
+        : [...current.values, value]
     });
-  };
+  }, []);
 
   const toggleAlso = (value: string) =>
     onSelectionChange({
@@ -157,54 +174,17 @@ export function FilterValueList({
         <fieldset className="max-h-64 overflow-y-auto rounded-md border border-border">
           <legend className="sr-only">{`Values of ${column}`}</legend>
           <ul className="divide-y divide-border">
-            {shown.map((entry, index) => {
-              const refusal = refusalOf(entry, valueKind, operator);
-              const reasonId = `${listId}-reason-${index}`;
-              const count = `${entry.count.toLocaleString('en-US')} ${entry.count === 1 ? 'row' : 'rows'}`;
-              return (
-                <li key={entry.value ?? '\u0000null'}>
-                  <label
-                    className={cx(
-                      'flex min-h-[32px] items-center gap-2 px-3 py-1 text-sm',
-                      refusal !== null && 'cursor-not-allowed'
-                    )}>
-                    <input
-                      type="checkbox"
-                      className={REFUSED_CONTROL}
-                      checked={entryTicked(entry)}
-                      aria-label={`${displayOf(entry.value)}, ${count}`}
-                      aria-disabled={refusal !== null || undefined}
-                      aria-describedby={refusal !== null ? reasonId : undefined}
-                      onChange={() => toggleEntry(entry)}
-                    />
-                    <span
-                      aria-hidden="true"
-                      // A long value is cut to the row; its whole text is a hover away, so two values
-                      // sharing a long prefix can still be told apart.
-                      title={displayOf(entry.value)}
-                      className={cx(
-                        'min-w-0 flex-1 truncate',
-                        entry.value === null || entry.value === '' || refusal !== null ? 'text-text-3' : 'text-text',
-                        (entry.value === null || entry.value === '') && 'italic'
-                      )}>
-                      {displayOf(entry.value)}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className="flex-none tabular-nums text-xs text-text-3">
-                      {count}
-                    </span>
-                  </label>
-                  {refusal !== null && (
-                    <p
-                      id={reasonId}
-                      className="px-3 pb-1 text-xs text-text-3">
-                      {refusal}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
+            {shown.map((entry, index) => (
+              <ValueRow
+                key={entry.value ?? '\u0000null'}
+                value={entry.value}
+                count={entry.count}
+                ticked={entryTicked(entry)}
+                refusal={refusalOf(entry, valueKind, operator)}
+                reasonId={`${listId}-reason-${index}`}
+                onToggle={toggleValue}
+              />
+            ))}
           </ul>
         </fieldset>
       )}
@@ -253,6 +233,73 @@ export function FilterValueList({
     </div>
   );
 }
+
+type ValueRowProps = {
+  value: string | null;
+  /** How many rows hold the value. */
+  count: number;
+  ticked: boolean;
+  /** Why the value cannot be ticked, or null. */
+  refusal: string | null;
+  /** Id of the refusal's text, which the checkbox is described by. */
+  reasonId: string;
+  /** Ticks or unticks the value; the same function for every row and every render. */
+  onToggle: (value: string | null) => void;
+};
+
+/**
+ * One listed value, memoised on primitives so a tick redraws only the row it changed.
+ *
+ * A refused value swallows the click here, since the handler it is given is shared by every row.
+ */
+const ValueRow = memo(function ValueRow({value, count, ticked, refusal, reasonId, onToggle}: ValueRowProps) {
+  const rows = `${count.toLocaleString('en-US')} ${count === 1 ? 'row' : 'rows'}`;
+  return (
+    <li>
+      <label
+        className={cx(
+          'flex min-h-[32px] items-center gap-2 px-3 py-1 text-sm',
+          refusal !== null && 'cursor-not-allowed'
+        )}>
+        <input
+          type="checkbox"
+          className={REFUSED_CONTROL}
+          checked={ticked}
+          aria-label={`${displayOf(value)}, ${rows}`}
+          aria-disabled={refusal !== null || undefined}
+          aria-describedby={refusal !== null ? reasonId : undefined}
+          onChange={() => {
+            if (refusal === null) onToggle(value);
+          }}
+        />
+        <span
+          aria-hidden="true"
+          // A long value is cut to the row; its whole text is a hover away, so two values
+          // sharing a long prefix can still be told apart.
+          title={displayOf(value)}
+          className={cx(
+            'min-w-0 flex-1 truncate',
+            value === null || value === '' || refusal !== null ? 'text-text-3' : 'text-text',
+            (value === null || value === '') && 'italic'
+          )}>
+          {displayOf(value)}
+        </span>
+        <span
+          aria-hidden="true"
+          className="flex-none tabular-nums text-xs text-text-3">
+          {rows}
+        </span>
+      </label>
+      {refusal !== null && (
+        <p
+          id={reasonId}
+          className="px-3 pb-1 text-xs text-text-3">
+          {refusal}
+        </p>
+      )}
+    </li>
+  );
+});
 
 export type FilterValuePickerProps = {
   source: ExplorationSource;

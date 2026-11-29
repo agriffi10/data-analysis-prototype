@@ -11,6 +11,7 @@ import {getQueryResults, getQueryStatus, runQuery} from '../catalog/athena.servi
 import {copyObject, listFiles, objectExists} from '../file-browser/fileBrowser.service';
 import {readSharedConnectionsCache} from '../shared-spaces/sharedSpaces.service';
 import type {ExplorationTabsState} from './dataExplorer.types';
+import {flushStoredTabs} from './explorationTabs.testkit';
 
 // A tab whose source is a statement rather than a table: no Glue schema, headers from the
 // execution's own metadata, and every gesture composed over `(<body>) AS t`.
@@ -56,6 +57,7 @@ function lastSql(): string {
 }
 
 function storedTabs(): ExplorationTabsState {
+  flushStoredTabs();
   return JSON.parse(
     sessionStorage.getItem(`${EXPLORATION_TABS_STORAGE_PREFIX}alice`) ?? 'null'
   ) as ExplorationTabsState;

@@ -2,6 +2,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {screen, within} from '@testing-library/react';
 import {useState} from 'react';
 import {renderWithProviders} from '../../test/renderWithProviders';
+import {createRenderCounter, type RenderCounter} from '../../test/renderCounter';
 import {COMPONENT_AXE_OPTIONS, expectContainerHasNoA11yViolations} from '../../test/axe';
 import {FilterValueList} from './FilterValuePicker';
 import {CACHE_HIT_TEXT} from './CostIndicator';
@@ -38,7 +39,8 @@ function render({
   listing = ready(BRANDS) as ColumnValuesListing,
   selection = {values: [], includesNull: false} as ValueSelection,
   operator = 'in' as 'in' | 'notIn',
-  valueKind = 'string' as FilterValueKind
+  valueKind = 'string' as FilterValueKind,
+  counter = undefined as RenderCounter | undefined
 } = {}) {
   const reported = vi.fn<(next: ValueSelection) => void>();
   function Host() {
@@ -58,7 +60,7 @@ function render({
       />
     );
   }
-  return {...renderWithProviders(<Host />), reported};
+  return {...renderWithProviders(counter ? <counter.Probe>{<Host />}</counter.Probe> : <Host />), reported};
 }
 
 describe('the values list', () => {
@@ -152,6 +154,24 @@ describe('the values list', () => {
 
     expect(screen.getByRole('checkbox', {name: '10.0, 4 rows'})).toBeChecked();
     expect(screen.queryByRole('group', {name: ALSO_SELECTED})).not.toBeInTheDocument();
+  });
+
+  // A thousand checkboxes take seconds to draw under a full suite; queried by label, since a role
+  // query computes every box's accessible name.
+  it('redraws only the row a tick changes, with 1,000 listed and 500 ticked', {timeout: 20_000}, async () => {
+    const values = Array.from({length: 1000}, (_, i) => `v${i}`);
+    const counter = createRenderCounter();
+    const {user} = render({
+      listing: ready(values.map((value, i) => ({value, count: 1000 - i}))),
+      selection: {values: values.slice(0, 500), includesNull: false},
+      counter
+    });
+    counter.reset();
+
+    await user.click(screen.getByLabelText('v600, 400 rows'));
+
+    expect(screen.getByLabelText('v600, 400 rows')).toBeChecked();
+    expect(counter.read().count('ValueRow')).toBe(1);
   });
 
   it.each([
