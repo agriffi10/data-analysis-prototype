@@ -626,7 +626,7 @@ metadata (which is why the drain redacts every known token field before anything
 username — appears nowhere else in these operator records, has no operational meaning here, and would be the only personal
 contact detail in a prefix retained forever. And the narrative **never reaches the console** —
 `echo=` is prohibited outright, with the one named exposure being `init`'s `StdoutSink` fallback when `LOGS_QUEUE_URL` is
-unset, which stays because it is the cold-start safety property the module is shaped around, and which is bounded by the
+unset or, since the 1.3.0 pin, its sink cannot be built, which stays because it is the cold-start safety property the module is shaped around, and which is bounded by the
 existing `logging.getLogger()` calls already putting the same keys in CloudWatch. There is deliberately **no runtime
 redaction filter**: the rule turns on *provenance* — did this value come from inside a file — and no filter over a field name
 or value shape can see that. Enforcement is a name-based tripwire test plus review.

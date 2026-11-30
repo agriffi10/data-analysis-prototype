@@ -1068,6 +1068,7 @@ def test_the_stack_capture_claim_is_re_derived_rather_than_re_dated():
         "max_stack_bytes",
         "max_keys",
         "max_depth",
+        "sink_factory",
     }, f"Config's fields changed: {sorted(fields)} — re-read the stack-capture decision"
 
     with pytest.raises(ValueError):
@@ -1192,7 +1193,8 @@ def test_a_read_of_the_shared_sink_drains_so_an_absence_means_nothing_was_emitte
     """The property every absence assertion written over `captured_events` rests on.
 
     An event emitted with no span open is delivered synchronously; one emitted INSIDE a span is
-    buffered until the worker flushes. So a helper that narrates and then gains a step stops
+    handed to the worker, which ships it on its own interval, so a span as short as a test's
+    usually delivers nothing until a flush. So a helper that narrates and then gains a step stops
     delivering before the assertion that reads it, and an undrained read answers "nothing has
     been flushed yet" — green for exactly the same assertions as "nothing was emitted", with no
     way to tell the two apart.

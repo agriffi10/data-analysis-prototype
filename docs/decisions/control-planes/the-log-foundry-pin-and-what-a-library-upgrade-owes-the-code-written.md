@@ -1,10 +1,10 @@
 ---
 type: Decision
 title: "The log-foundry pin, and what a library upgrade owes the code written around it (SPEC-224)"
-description: "The fleet pins `log-foundry==1.0.0` exactly and core-only, and a bump owes a check of everything built around the old version: a workaround the library makes redundant is retired, and a claim anchored to a version is re-checked."
+description: "The fleet pins `log-foundry==1.3.0` exactly and core-only, and a bump owes a check of everything built around the old version: a workaround the library makes redundant is retired, a claim anchored to a version is re-checked, and a timing the release changes is re-measured wherever the repo states it, since a green suite cannot see one."
 ---
 
-The fleet runs **`log-foundry==1.0.0`**, pinned exactly and core-only, for the reasons the pin's own comment gives. What this entry records is not the bump but its **shape**, because two of the three changes that reached this repo were things the codebase had built *around* the old version, and both were invisible to a green suite.
+The fleet runs **`log-foundry==1.3.0`**, pinned exactly and core-only, for the reasons the pin's own comment gives. What this entry records is not a bump but its **shape**. It was settled on the move to 1.0.0, where two of the three changes that reached this repo were things the codebase had built *around* the old version, and both were invisible to a green suite; the move to 1.3.0 added one more kind, at the end.
 
 **A capability the library gains retires the workaround, and the workaround does not retire itself.** `configure(sink=…)` now drains, closes and re-points delivery; before, it leaked to the sink it replaced, which is why two harnesses retired the worker by hand. That reach could not merely be left alone: the private name behind it no longer exists, so it had degraded to a **silent no-op behind a `getattr` default** — reading as load-bearing while doing nothing. A second reach was worse than redundant: the library now holds a live sink beside the stored config, so `conftest.py`'s `_config` restore left it **reporting one sink while delivering to another**, on the span path only (the orphan path agrees even when it is broken, so an orphan-path probe passes vacuously).
 
@@ -14,7 +14,13 @@ The fleet runs **`log-foundry==1.0.0`**, pinned exactly and core-only, for the r
 
 **A version-anchored claim rots differently from a wrong one, and the two need different repairs.** Of five claims corrected here, **two** were true of the previous pin and false of this one, **one was never true** (the one-door absolute above), and **two are still true and were merely dated to a superseded version** — including the stack-capture claim, which is unchanged and now asserted by a test. Only the first kind is a falsification; and the two dispositions that predate this pin are now stated **version-free**, since naming their release would leave a superseded version in the one block a sweep exists to clear. Full reasoning and the measurements: `spec-delivery/SPEC-224`.
 
+**A release that changes WHEN an event ships is re-measured where the repo states the timing.** The move from 1.0.0 to 1.3.0 skipped 1.2.0, so it was one read of the breaking cases of every release between the two pins against the surface `cpcommon` calls: `configure`, `trace`, `flush`, baggage, `continue_trace`, `current_traceparent`, `SQSSink` with a per-event group callable, and `StdoutSink`. None reached it in code. The logs queue's name ends in `.fifo`, so the three FIFO configurations `SQSSink` now refuses at construction are not this one, but a refusal there would now raise out of `init()` at module import, fleet-wide, where 1.0.0 built a sink that delivered; `init()` therefore falls back to stdout with a warning when the sink cannot be built; the inbound trace is adopted before the root span opens, where a `continue_trace()` is never refused; nothing here matches a loss line, reads `health()` or sets `MAX_BYTES`; and the deduplication id is still the event's `log_id`, which is what makes 1.3.0's newly counted resends land once. What did change is delivery timing: the worker now ships an OPEN span's events about once a flush interval and holds its `span.start` until the close, so a span's logs can reach the queue before its `span.start`, and a verb killed at its timeout keeps its narration up to the last interval instead of losing all of it. Nothing reads the queue in order, so that costs nothing; but the pin's fact 5 and the measurement in `lambdas/info/shared-layer.md` both stated the old timing, and so did the log sweep's reasoning for why it never receives its own output, and neither the suite nor the tripwire could notice, because a test span lasts milliseconds and every reader drains before it reads. The tripwire did fire, on `Config.sink_factory`, a per-process sink builder and no stack-capture opt-out, and its expected set names it now. 1.3.1, published a day later, fixes only a `configure()` racing a `shutdown()` on another thread; no production path here calls `shutdown()`, so it was not taken.
+
 ## History
+
+### 2026-11-30
+
+- **Changed:** The pin moved from 1.0.0 to 1.3.0, skipping 1.2.0; an open span's events now ship about once a flush interval, so the timing the pin's comment and the shared-layer page stated was re-measured and rewritten.
 
 ### 2026-09-08
 

@@ -299,7 +299,8 @@ class _CapturingSink:
 
     Every read DRAINS log-foundry's worker first, and that is a property the readers exist for
     rather than a convenience. An event emitted with no span open is delivered synchronously;
-    one emitted INSIDE a span is buffered until the worker flushes. So the moment a narrating
+    one emitted INSIDE a span is handed to the worker, which ships it on its own interval, so a
+    span as short as a test's usually delivers nothing until a flush. So the moment a narrating
     helper gains an ``observability.step``, its existing events stop arriving before the
     assertion that reads them — and an absence over an undrained sink means "nothing has been
     flushed yet", which is green for exactly the same assertions as "nothing was emitted" and

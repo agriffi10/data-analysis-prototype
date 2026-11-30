@@ -224,14 +224,14 @@ largest size read, on one warning when it crosses the threshold. The summary car
 A sweep emits **one event per destination plus three**, plus at most one for each condition it
 reports once per sweep (a filled wave, a stop, undated or unrouted bodies, undeleted messages)
 and a few for each destination that degraded — whatever its waves or messages. FR-002's *entry*
-event went with the loop: the library releases a span's events when the span closes or on an
-explicit flush, and with every event on the handler's span — whose only flush runs after it
-closes — an entry would leave at the same moment as its outcome and say nothing the outcome does
-not. The same fact means nothing the sweep emits reaches the queue before it returns, so it
-cannot receive its own output mid-run; a flush inside the loop would undo that. The accounts are
-emitted from a `finally`, so a receive fault on a later wave still reports what the earlier
-waves wrote; a sweep killed by its timeout reports nothing structured, since its only span never
-closed, and its CloudWatch lines are the record.
+event went with the loop: the library ships an open span's events on its worker's interval, so
+an entry emitted on the handler's span would reach the queue mid-run, where a later wave could
+receive the sweep's own output. Every event is therefore emitted after the last wave's receive,
+and that ordering, not the span, is what keeps the sweep from receiving itself; an emit inside
+the loop would undo it. The accounts are emitted from a `finally`, so a receive fault on a later
+wave still reports what the earlier waves wrote; a sweep killed by its timeout reports nothing
+structured, since it dies before that `finally` and the library holds `span.start` until the
+close, and its CloudWatch lines are the record.
 
 **The guard tests the property, not a ratio, and it drives every path.** A ratio test passes a
 per-wave emitter for as long as waves stay full, which is the regression it exists to catch.
