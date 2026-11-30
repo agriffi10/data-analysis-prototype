@@ -21,7 +21,9 @@ whose one item carries a ``targetName`` and lands in the folder it already sits 
 pressed Rename must not read that something moved. So it has its own prefix and success verb, and
 the one place it leaves the shared table is the advice that sends the user to "a different
 destination": what a rename needs is a different NAME, and ``_RENAME_BODIES`` overrides just those
-bodies rather than forking the table.
+bodies rather than forking the table. A rename is never sent again with overwrite turned on, since
+the plane refuses a rename onto a name a sibling already has whatever ``onConflict`` says, so a
+rename's collision carries none of the overwrite advice ``_REASON_ADDITIONS`` gives a copy or move.
 
 **AND A BODY WRITTEN FOR BEFORE THE COPY IS NOT SENT AFTER IT.** ``plan_superseded`` says nothing
 was changed, the generic fault says try again, and delete-source's ``forbidden`` reads as having no
@@ -100,6 +102,7 @@ Attributes:
   _REASON_ADDITIONS: The sentence a REASON adds after its body, asked before the outcome's. Every
     conflict is here, one entry per code, for the reason above: what a collision means, and
     therefore what to tell the user to do about it, is the answer's property and not the outcome's.
+    A rename takes none of them, since each is advice about overwriting.
   _OUTCOME_ADDITIONS: The sentence an OUTCOME adds after its body, for the outcomes whose advice
     holds whatever the reason. One is left: a duplicate leaves the data in two places, which a body
     may not assert — see above.
@@ -300,6 +303,10 @@ _RENAME_BODIES = {
         "something by that name is already there. Please choose a different name, or move what is "
         "there first."
     ),
+    "destination_occupied_late": (
+        "something by that name was put there while this was being prepared. Please choose a "
+        "different name, or move what is there first."
+    ),
     "destination_name_reserved": (
         "that name belongs to a folder the app manages there. Please choose a different name."
     ),
@@ -439,10 +446,11 @@ def item_clause(operation: object, record: dict) -> str:
     both places" is the false sentence that outcome exists to prevent. The two tables therefore
     name disjoint keys and nothing today depends on the order below; the reason is asked first so
     that a reason worded later cannot be shadowed by an outcome's default, which is the shape the
-    conflict advice was wrong in.
+    conflict advice was wrong in. A rename takes no reason's addition at all, because every one of
+    them is advice about overwriting and a rename onto a taken name is refused whatever the answer.
 
     Args:
-      operation: The request's operation, which selects the wording.
+      operation: The request's gesture — its operation, or ``rename`` — which selects the wording.
       record: One outcome record, carrying its outcome and any reason.
 
     Returns:
@@ -457,7 +465,8 @@ def item_clause(operation: object, record: dict) -> str:
         base = _OUTCOME_CLAUSES[outcome]
     else:
         base = resolver_for(operation).body(reason or outcome, **_markers())
-    addition = _REASON_ADDITIONS.get(reason) or _OUTCOME_ADDITIONS.get(outcome)
+    advised = _REASON_ADDITIONS.get(reason) if operation != "rename" else None
+    addition = advised or _OUTCOME_ADDITIONS.get(outcome)
     return f"{base} {addition}" if addition else base
 
 

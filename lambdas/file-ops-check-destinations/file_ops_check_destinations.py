@@ -34,6 +34,14 @@ the first pass conflicted is not re-headed and cannot be resurrected: the collid
 been deleted in between, and the governing rule on this fleet is that an earlier terminal is never
 overwritten.
 
+**A RENAME IS JUDGED BY ITS NAME BEFORE ITS KEYS.** The key unit above is what lets a copy or a
+move merge into a folder that is already there, and a rename must not: renaming ``f2`` onto a
+sibling ``f3`` whose files do not clash would otherwise merge the two and report a rename. So for the
+rename gesture, whatever ``onConflict`` says, the guard first asks whether anything already holds
+the new name beside the item, a file of that name or a folder of it, and refuses the item if so.
+The check runs in both passes, so the second one, immediately before the transfer, catches a
+sibling that arrived while the first was sweeping.
+
 **Which pass is running is SEEDED BY THE ASL, never inferred**, and a conflict found by the second
 carries its own reason code. "The guard has not run" and "the guard ran and found nothing" are
 indistinguishable inside a handler, so the pass has to arrive as data.
@@ -82,7 +90,7 @@ from cpcommon import clients, errors, observability
 from cpcommon.errors import TerminalError
 from focommon import notify, outcomes, plan
 from focommon.config import FILE_OPS_CONFLICT_SAMPLE, FILE_OPS_HEAD_CONCURRENCY
-from focommon.paths import shorten_for_display
+from focommon.paths import destination_key, shorten_for_display
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -188,6 +196,38 @@ def _occupied(bucket: str, key: str, submitted_at: datetime | None) -> bool:
     if modified.tzinfo is None:
         modified = modified.replace(tzinfo=UTC)
     return modified >= submitted_at
+
+
+def _sibling_holding(bucket: str, prefix: str, name: str) -> str | None:
+    """Returns the key of whatever already holds a rename's new name beside the item, or None.
+
+    A name is taken by a file of that name or by a folder of it, and either refuses a rename of
+    either kind: the file browser cannot show two entries with one name. The file is headed and the
+    folder is listed, since a folder is any object under its prefix and need have no placeholder.
+    A listing this role is refused counts as taken, as a refused head does.
+
+    Args:
+      bucket: The destination bucket.
+      prefix: The folder the item is being renamed in.
+      name: The new name.
+
+    Returns:
+      The colliding file key, or the folder's prefix, or None when the name is free.
+
+    Raises:
+      TransientError: On a throttle or 5xx from the head or the listing.
+    """
+    file_key = destination_key(prefix, name, "", is_folder=False)
+    if _occupied(bucket, file_key, None):
+        return file_key
+    folder = destination_key(prefix, name, "", is_folder=True)
+    try:
+        listed = clients.s3().list_objects_v2(Bucket=bucket, Prefix=folder, MaxKeys=1)
+    except Exception as err:  # noqa: BLE001 - anything but a listing that answered counts as taken
+        errors.raise_if_transient(err, f"list {bucket}/{folder}")
+        logger.info("treating %s/%s as taken: %s", bucket, folder, err)
+        return folder
+    return folder if listed.get("KeyCount") or listed.get("Contents") else None
 
 
 def _sample_path(key: str, root: str) -> str:
@@ -298,6 +338,10 @@ def _still_cleared(existing) -> set:
 def _guard(loaded: dict, request: dict, guard_pass: int) -> tuple[list, int]:
     """Decides every eligible item's outcome against the destination.
 
+    **A rename is refused on its name first**, under the ``refuse`` reason for the pass whatever
+    the answer to ``onConflict``, since what stands in its way is a name rather than an object it
+    was told it may replace. Only a rename whose name is free goes on to the key sweep.
+
     **The reason code is read off the INSTANT, not off a second look at the answer.**
     ``submitted_at`` is already "the overwrite answer, with a usable instant behind it", and it is
     the value the predicate below decided every collision by — so a conflict cannot come to be
@@ -306,7 +350,7 @@ def _guard(loaded: dict, request: dict, guard_pass: int) -> tuple[list, int]:
     Args:
       loaded: The parsed plan, which holds the derived destination keys.
       request: The running request, which carries the destination root the sample is rendered
-        against.
+        against and the shape that makes it a rename.
       guard_pass: Which sweep this is. On the second, only items still ``cleared`` are considered
         and a ``refuse`` collision is recorded under the later reason code.
 
@@ -333,9 +377,24 @@ def _guard(loaded: dict, request: dict, guard_pass: int) -> tuple[list, int]:
         else _CONFLICT_REASONS.get(guard_pass, _CONFLICT_REASONS[SECOND_PASS])
     )
 
+    renames = notify.gesture_of(request) == "rename"
+    prefix = destination.get("prefix") or ""
+
     decided, checked = [], 0
     for item in loaded["items"]:
         if eligible is not None and item["itemKey"] not in eligible:
+            continue
+        taken = _sibling_holding(bucket, prefix, item["targetName"]) if renames else None
+        if taken is not None:
+            decided.append(
+                outcomes.outcome(
+                    item["itemKey"],
+                    item["label"],
+                    outcomes.CONFLICT,
+                    _CONFLICT_REASONS.get(guard_pass, _CONFLICT_REASONS[SECOND_PASS]),
+                    sample=[_sample_path(taken, root)],
+                )
+            )
             continue
         dest_keys = [entry["destKey"] for entry in item["objects"] if entry.get("destKey")]
         occupied, more, headed = _collisions(bucket, dest_keys, submitted_at)

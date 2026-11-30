@@ -443,8 +443,6 @@ function FileBrowserContent({
               kind={pendingCollision.kind}
               name={pendingCollision.label}
               parentPrefix={pendingCollision.prefix}
-              allowOverwrite={false}
-              onOverwrite={() => pendingCollision.retry({overwrite: true})}
               onRename={(newName) => pendingCollision.retry({rename: newName})}
               onCancel={cancelCollision}
             />
@@ -496,13 +494,13 @@ function FileBrowserContent({
         op={move}
         pastVerb="Moved"
         failVerb="move">
-        {/* Rename collision — Overwrite or pick a new name. Not part
-            of the shared state: it is single-item, so a new name is offered too. */}
+        {/* Rename collision — pick a new name. No Overwrite: a rename never replaces a sibling. Not
+            part of the shared state: it is single-item, so a new name is offered. */}
         {move.renameCollision && (
           <CollisionPrompt
             kind={move.renameCollision.kind}
+            existingKind={move.renameCollision.existingKind}
             name={move.renameCollision.label}
-            onOverwrite={move.renameCollision.onOverwrite}
             onRename={move.renameCollision.onRename}
             onCancel={move.renameCollision.onCancel}
           />

@@ -31,6 +31,7 @@ vi.mock('./fileBrowser.service', async (importActual) => {
     getObjectMetadata: vi.fn(),
     deleteObject: vi.fn(),
     moveObject: vi.fn(),
+    folderExists: vi.fn(actual.folderExists),
     copyObject: vi.fn(),
     firstFreeName: vi.fn(),
     getDownloadUrl: vi.fn(),
@@ -145,6 +146,8 @@ beforeEach(() => {
   mock.getDownloadUrl.mockResolvedValue(ok({url: 'https://signed/report.csv', expiresAt: '2026-03-04T01:00:00Z'}));
   mock.deleteObject.mockResolvedValue(ok({key: 'alice/report.csv'}));
   mock.moveObject.mockResolvedValue(ok({destKey: 'alice/docs/notes.txt'}));
+  // Back to the real call, dropping any answer a test queued and did not consume.
+  mock.folderExists.mockReset();
   mock.copyObject.mockResolvedValue(ok({destKey: 'alice/docs/notes.txt'}));
   mock.firstFreeName.mockResolvedValue(ok('report (1).csv'));
   mock.createFolder.mockResolvedValue(ok({prefix: 'alice/new/'}));
@@ -533,6 +536,7 @@ describe('FileBrowser — move / copy / rename', () => {
   });
 
   it('renames a file from its details panel', async () => {
+    mock.folderExists.mockResolvedValueOnce(ok(false));
     const {user} = renderBrowser();
     await user.click(await screen.findByRole('button', {name: 'Details for report.csv'}));
     await user.click(await screen.findByRole('button', {name: 'Rename report.csv'}));
@@ -548,6 +552,48 @@ describe('FileBrowser — move / copy / rename', () => {
         expect.objectContaining({sourceKey: 'alice/report.csv', destKey: 'alice/renamed.csv'})
       )
     );
+  });
+
+  it.each([
+    {sibling: 'file', prompt: 'A file named “taken.csv” already exists.', moves: 1},
+    {sibling: 'folder', prompt: 'A folder named “taken.csv” already exists.', moves: 0}
+  ])('refuses renaming a file onto a sibling $sibling’s name, with no Overwrite', async ({sibling, prompt, moves}) => {
+    // Rename refuses a name a sibling already has and never replaces it. A sibling folder of that
+    // name is asked about first, since the file's own key would not collide with it.
+    // Only the file case reaches the move, so only it queues the move's refusal.
+    mock.folderExists.mockResolvedValueOnce(ok(sibling === 'folder'));
+    if (sibling === 'file') {
+      mock.moveObject.mockResolvedValueOnce({success: false, error: {message: 'exists', code: 'Collision'}} as never);
+    }
+    const {user} = renderBrowser();
+    await user.click(await screen.findByRole('button', {name: 'Details for report.csv'}));
+    await user.click(await screen.findByRole('button', {name: 'Rename report.csv'}));
+    const dialog = await screen.findByRole('dialog', {name: /rename/i});
+    const input = within(dialog).getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'taken{Enter}');
+
+    const refusal = await screen.findByRole('alertdialog', {name: /already exists/});
+    expect(refusal).toHaveTextContent(prompt);
+    expect(within(refusal).getByRole('button', {name: 'Rename'})).toBeInTheDocument();
+    expect(within(refusal).queryByRole('button', {name: /overwrite/i})).not.toBeInTheDocument();
+    expect(mock.folderExists).toHaveBeenCalledWith({bucket: expect.any(String), prefix: 'alice/taken.csv/'});
+    expect(mock.moveObject).toHaveBeenCalledTimes(moves);
+  });
+
+  it('moves nothing when it cannot tell whether a sibling folder has the new name', async () => {
+    mock.folderExists.mockResolvedValueOnce({success: false, error: {message: 'Service unavailable.'}});
+    const {user} = renderBrowser();
+    await user.click(await screen.findByRole('button', {name: 'Details for report.csv'}));
+    await user.click(await screen.findByRole('button', {name: 'Rename report.csv'}));
+    const dialog = await screen.findByRole('dialog', {name: /rename/i});
+    const input = within(dialog).getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'taken{Enter}');
+
+    await waitFor(() => expect(mock.folderExists).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Contact the Administrator.');
+    expect(mock.moveObject).not.toHaveBeenCalled();
   });
 
   it('renames a folder from its details panel — ENQUEUED, never a browser-side recursive move', async () => {

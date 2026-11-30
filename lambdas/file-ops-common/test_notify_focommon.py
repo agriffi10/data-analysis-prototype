@@ -550,14 +550,28 @@ def test_a_finished_rename_names_both_names_and_a_plain_move_still_says_moved(se
     ]
 
 
-def test_a_rename_that_collides_is_asked_for_a_different_name_not_a_different_destination(sent):
-    notify.emit_outcomes(_rename("conflict", {"reason": "destination_occupied"}))
+@pytest.mark.parametrize(
+    ("reason", "clause"),
+    [
+        ("destination_occupied", "something by that name is already there."),
+        (
+            "destination_occupied_late",
+            "something by that name was put there while this was being prepared.",
+        ),
+    ],
+    ids=["first-pass", "second-pass"],
+)
+def test_a_rename_that_collides_is_asked_for_a_different_name_and_never_told_to_overwrite(
+    sent, reason, clause
+):
+    """A rename onto a taken name is refused whatever ``onConflict`` says, so advice to send it
+    again with overwrite turned on names a way out that does not exist."""
+    notify.emit_outcomes(_rename("conflict", {"reason": reason}))
 
     ((_, text, kwargs),) = sent
     assert text == (
-        '1 item needs your attention: "old.csv" - something by that name is already there. '
-        "Please choose a different name, or move what is there first. Sending it again with "
-        "overwrite turned on replaces what is there, and that cannot be undone."
+        f'1 item needs your attention: "old.csv" - {clause} '
+        "Please choose a different name, or move what is there first."
     )
     assert kwargs["payload"]["operation"] == "move"
 
