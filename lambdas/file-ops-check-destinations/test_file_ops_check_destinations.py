@@ -72,6 +72,9 @@ class _FakeS3:
         return {"ContentLength": 1, "LastModified": answer}
 
     def list_objects_v2(self, Bucket, Prefix, MaxKeys):
+        answer = self._destinations.get(Prefix)
+        if isinstance(answer, Exception):
+            raise answer
         held = sorted(key for key in self._destinations if key.startswith(Prefix))[:MaxKeys]
         return {"KeyCount": len(held), "Contents": [{"Key": key} for key in held]}
 
@@ -368,6 +371,30 @@ def test_a_rename_onto_a_name_a_sibling_has_is_refused_though_no_file_clashes(si
         "something by that name is already there. Please choose a different name, or move what is "
         "there first."
     )
+
+
+@pytest.mark.parametrize(
+    ("guard_pass", "listing", "reason"),
+    [
+        (2, "alice/f3/other.csv", "destination_occupied_late"),
+        (1, "alice/f3/", "destination_occupied"),
+    ],
+    ids=["second-pass", "refused-listing"],
+)
+def test_the_name_check_holds_in_the_second_pass_and_when_the_folder_cannot_be_listed(
+    guard_pass, listing, reason
+):
+    """A sibling that arrives while the first pass sweeps is caught by the second, immediately
+    before the transfer. A listing this role is refused counts as taken, never as free."""
+    answer = _S3Error("AccessDenied", 403) if listing.endswith("/") else _BEFORE
+    event = _in_place("move", "alice/f2/", "alice/", "f3", ["alice/f3/a.csv"], {listing: answer})
+    if guard_pass >= m.SECOND_PASS:
+        event["outcomes"] = [_cleared("alice/f2/", "f2")]
+    event["guardPass"] = guard_pass
+
+    record = _outcome(m.handler(event, None), "alice/f2/")
+
+    assert (record["outcome"], record["reason"], record["sample"]) == ("conflict", reason, ["f3/"])
 
 
 @pytest.mark.parametrize(

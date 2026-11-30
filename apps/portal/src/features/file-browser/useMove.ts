@@ -57,9 +57,9 @@ type Acc = {moved: number; errors: MoveSummary['errors']};
  * between them, and versioning is off.
  *
  * **A rename refuses a name a sibling already has, and offers no overwrite.** A file of that name
- * is refused by the move's own conditional write; a folder of it is asked about first, since the
- * file's key would not collide with the folder's and the two would sit side by side under one name.
- * A move keeps its Overwrite all.
+ * is refused by the move route, which heads the destination before it copies; a folder of it is
+ * asked about first, since the file's key would not collide with the folder's and the two would sit
+ * side by side under one name. A move keeps its Overwrite all.
  *
  * Mirrors useCreateFolder's collision warn-and-confirm and useDelete's aggregation. `sourcePrefix`
  * is the current view (the items' common parent); both it and any destination prefix are

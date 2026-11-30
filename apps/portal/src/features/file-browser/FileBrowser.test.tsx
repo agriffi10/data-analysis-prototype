@@ -581,6 +581,21 @@ describe('FileBrowser — move / copy / rename', () => {
     expect(mock.moveObject).toHaveBeenCalledTimes(moves);
   });
 
+  it('moves nothing when it cannot tell whether a sibling folder has the new name', async () => {
+    mock.folderExists.mockResolvedValueOnce({success: false, error: {message: 'Service unavailable.'}});
+    const {user} = renderBrowser();
+    await user.click(await screen.findByRole('button', {name: 'Details for report.csv'}));
+    await user.click(await screen.findByRole('button', {name: 'Rename report.csv'}));
+    const dialog = await screen.findByRole('dialog', {name: /rename/i});
+    const input = within(dialog).getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'taken{Enter}');
+
+    await waitFor(() => expect(mock.folderExists).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Contact the Administrator.');
+    expect(mock.moveObject).not.toHaveBeenCalled();
+  });
+
   it('renames a folder from its details panel — ENQUEUED, never a browser-side recursive move', async () => {
     // A folder rename is one CopyObject per contained object, so it cannot be bounded without
     // listing the folder first. It is the case a reader assumes is synchronous.

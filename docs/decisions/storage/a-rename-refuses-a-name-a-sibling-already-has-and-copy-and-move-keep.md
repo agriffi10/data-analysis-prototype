@@ -18,9 +18,9 @@ refused head or listing counts as taken. Either one refuses the item under the p
 whatever `onConflict` says, so a hand-built enqueue that answers overwrite is refused the same way.
 Only a rename whose name is free goes on to the key sweep. The plane is the authority for a folder,
 because the dialog is not on a hand-built request's path. A single file is renamed through the
-objects API, which refuses an existing key by its conditional write; the browser asks `folderExists`
-first, since a file's key cannot collide with a folder of the same name and the two would otherwise
-sit side by side. The browser sends a file rename with `overwrite: false` only, the collision prompt
+objects API, whose move route heads the destination and refuses an existing key before it copies;
+the browser asks `folderExists` first, since a file's key cannot collide with a folder of the same
+name and the two would otherwise sit side by side. The browser sends a file rename with `overwrite: false` only, the collision prompt
 draws no Overwrite, and the conflict review draws no overwrite link for a rename. A rename's
 collision is told *Please choose a different name, or move what is there first.* with none of the
 overwrite advice a copy or move collision gets.
