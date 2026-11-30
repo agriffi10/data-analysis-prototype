@@ -663,7 +663,7 @@ describe('the conflict round trip', () => {
     ).toBeGreaterThan(Date.parse('2026-08-23T00:00:00Z'));
   });
 
-  it('a rename’s "or type a new name" re-submits as a REFUSE', async () => {
+  it('a rename’s "or type a new name" re-submits as a REFUSE, and no overwrite is offered', async () => {
     vi.mocked(getNotifications).mockResolvedValue(
       ok([
         {
@@ -680,6 +680,9 @@ describe('the conflict round trip', () => {
     const {user} = render({requestId: 'run-1'});
     const dialog = await screen.findByRole('alertdialog', {name: 'Review conflicts'});
     expect(dialog).toHaveTextContent('Something was in the way of this item, so Data Quarry left it alone.');
+    // The plane refuses a rename onto a taken name whatever onConflict says, so an overwrite link
+    // would lead only to a second refusal.
+    expect(within(dialog).queryByRole('button', {name: 'overwrite what is there'})).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', {name: 'Use a different name…'}));
     const form = await screen.findByRole('dialog', {name: 'Rename to avoid the conflict'});
     const input = within(form).getByRole('textbox');

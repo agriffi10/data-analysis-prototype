@@ -51,7 +51,10 @@ way (`docs/decisions/control-planes/`, *A failure after the copy began says so*)
 **A rename is a `move` on the wire and a rename in every sentence.** `focommon.notify.gesture_of`
 calls a move a rename when its one item carries a `targetName` and lands in the folder and space it
 already sits in, and the wording — prefix, success verb, the collision's advice — follows it. The
-payload keeps the real operation, because a re-submit needs `move`.
+payload keeps the real operation, because a re-submit needs `move`. A rename is also the one gesture
+`check-destinations` judges by its NAME before its keys: a file or folder already holding the new
+name refuses it whatever `onConflict` says, where a copy or move into an existing folder merges
+(`docs/decisions/storage/`, *A rename refuses a name a sibling already has*).
 
 **Every Task taken under the lock carries a `Catch`.** A Task without one has no edge to any
 terminal, so the graph walk that proves no path reaches a terminal *holding* the lock stays green
@@ -141,7 +144,7 @@ write only its lock and plan prefixes, and it is on the user-space bucket policy
   refused. A cross-space operation takes **both** locks in digest order or neither.
 - **The space root is refused as an item.**
 - **The collision unit is the derived destination key**, not the source name, and a **403 counts as
-  occupied**.
+  occupied**. A rename is the exception: its new name is asked about first, so it cannot merge.
 - **The deletion takes confirmed plan keys**, never a prefix listing — a listing orphans an
   uncopied object.
 - **A duplicate is `(kind, key)`, never the key alone.** One key can arrive as both a file and a

@@ -8,20 +8,22 @@ type Props = {
   name: string;
   /** Where a renamed folder lands, when the caller knows it. Ignored for a file. */
   parentPrefix?: string;
-  onOverwrite: () => void;
   /**
-   * False where replacing what is there does nothing a user could want: a new folder colliding
-   * with an existing one would only rewrite its empty marker and leave every file in it. Default true.
+   * Replaces what is there. Omitted where replacing it is not on offer: a new folder colliding with
+   * an existing one would only rewrite its empty marker and leave every file in it, and a rename
+   * never replaces a sibling. No Overwrite button is drawn without it.
    */
-  allowOverwrite?: boolean;
+  onOverwrite?: () => void;
+  /** What already holds the name, when it is not the same kind as the item. Defaults to `kind`. */
+  existingKind?: 'file' | 'folder';
   onRename: (newName: string) => void;
   onCancel: () => void;
 };
 
 /**
  * Warn-and-confirm when a name already exists. Versioning is off,
- * so overwriting is irreversible — the user must explicitly choose Overwrite or
- * pick a new name. No write happens while this is open.
+ * so overwriting is irreversible — the user must explicitly choose Overwrite, where the caller
+ * offers it, or pick a new name. No write happens while this is open.
  *
  * The new name is validated here rather than by each caller, because every caller builds a key by
  * appending it to a prefix: a `/` in it would land the write in a subfolder instead of beside the
@@ -36,7 +38,7 @@ export function CollisionPrompt({
   name,
   parentPrefix,
   onOverwrite,
-  allowOverwrite = true,
+  existingKind = kind,
   onRename,
   onCancel
 }: Props) {
@@ -76,7 +78,7 @@ export function CollisionPrompt({
           />
         </svg>
         <p className="font-medium text-warning">
-          A {kind} named “{name}” already exists.
+          A {existingKind} named “{name}” already exists.
         </p>
       </div>
 
@@ -135,7 +137,7 @@ export function CollisionPrompt({
             onClick={onCancel}>
             Cancel
           </Button>
-          {allowOverwrite && (
+          {onOverwrite && (
             <Button
               variant="danger"
               size="sm"

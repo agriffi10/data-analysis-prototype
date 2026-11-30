@@ -4,7 +4,7 @@ import {FormDialog} from '../../components/FormDialog';
 import {Input} from '../../components/Input';
 import {OperationOutcomeBanner} from './OperationSummaryBanner';
 import {validateFileName, validateFolderNameForPlane} from './fileBrowser.service';
-import {conflictKind} from './fileOps.request';
+import {conflictIsRename, conflictKind} from './fileOps.request';
 import type {FileOpConflicts} from './useFileOpConflicts';
 
 /** What the user chose to do about the items that could not be placed. */
@@ -29,6 +29,10 @@ type Props = {
  * `onConflict: 'refuse'` — strictly safer, and it destroys nothing. It is offered only for that
  * shape: over a multi-item move there is no one name to type.
  *
+ * **A rename is offered no overwrite at all.** The plane refuses a rename onto a name a sibling
+ * already has whatever `onConflict` says, so the link would lead only to a second refusal. A move
+ * or a same-folder copy that carries a name keeps it.
+ *
  * **Only the conflicted items are re-sent.** The rest of the run already happened; re-sending
  * them would copy them a second time.
  */
@@ -41,6 +45,7 @@ export function FileOpConflictsDialog({conflicts, busy, onResolve, onClose}: Pro
   // source for it — the plane sends it back precisely so this can be offered.
   const renamed = results.length === 1 ? payload.conflicts?.[0] : undefined;
   const renameTarget = renamed?.targetName;
+  const offersOverwrite = !conflictIsRename(payload);
 
   if (confirmingOverwrite) {
     return (
@@ -106,7 +111,7 @@ export function FileOpConflictsDialog({conflicts, busy, onResolve, onClose}: Pro
           This list was shortened. Resolving these will leave any others to be requested again.
         </p>
       )}
-      {renameTarget !== undefined && (
+      {renameTarget !== undefined && offersOverwrite && (
         <p className="mt-3 text-sm text-text-2">
           You can also{' '}
           <button

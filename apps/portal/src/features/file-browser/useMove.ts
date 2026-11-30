@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {invalidateListing} from './invalidateListing';
 import {toUserText} from '../../lib/errorMessages';
-import {moveObject} from './fileBrowser.service';
+import {folderExists, moveObject} from './fileBrowser.service';
 import {leafName, fileParent} from './fileBrowser.paths';
 import type {SelectableItem} from './selectionContext';
 import type {BulkOperationState} from './fileBrowser.types';
@@ -11,12 +11,13 @@ import type {BulkOperationState} from './fileBrowser.types';
 // and any per-item failures.
 export type MoveSummary = NonNullable<BulkOperationState['summary']>;
 
-// A rename hit an existing destination. The user picks Overwrite or a
-// new name; either re-runs the rename. Single item, so a new name is offered.
+// A rename hit a name a sibling already has. Rename never replaces what is there, so the only way
+// on is a new name, which re-runs the rename.
 type RenameCollision = {
   kind: 'file' | 'folder';
+  /** What already holds the name: a file, or a folder of that name. */
+  existingKind: 'file' | 'folder';
   label: string;
-  onOverwrite: () => void;
   onRename: (newName: string) => void;
   onCancel: () => void;
 };
@@ -30,8 +31,8 @@ type MoveCollision = {
 };
 
 export type UseMoveResult = BulkOperationState & {
-  /** A rename hit an existing name: single item, so a NEW NAME is offered as well
-   *  as Overwrite — which is why it is not the shared `collision`. */
+  /** A rename hit an existing name: single item, so a NEW NAME is the way on, and nothing is
+   *  overwritten — which is why it is not the shared `collision`. */
   renameCollision: RenameCollision | null;
   renameItem: (item: SelectableItem, newName: string) => void;
   // `destBucket` defaults to the source bucket; pass a different connection's
@@ -54,6 +55,11 @@ type Acc = {moved: number; errors: MoveSummary['errors']};
  *
  * A move is ONE route now, not a copy call followed by a delete call: two calls put a closed tab
  * between them, and versioning is off.
+ *
+ * **A rename refuses a name a sibling already has, and offers no overwrite.** A file of that name
+ * is refused by the move's own conditional write; a folder of it is asked about first, since the
+ * file's key would not collide with the folder's and the two would sit side by side under one name.
+ * A move keeps its Overwrite all.
  *
  * Mirrors useCreateFolder's collision warn-and-confirm and useDelete's aggregation. `sourcePrefix`
  * is the current view (the items' common parent); both it and any destination prefix are
@@ -83,7 +89,7 @@ export function useMove(bucket: string, sourcePrefix: string, username: string |
   }
 
   // ── Rename ────────────────────────────────────────────────────────────────
-  async function runRename(item: SelectableItem, newName: string, overwrite: boolean) {
+  async function runRename(item: SelectableItem, newName: string) {
     if (!username) {
       setError('You must be signed in to rename files.');
       return;
@@ -94,19 +100,23 @@ export function useMove(bucket: string, sourcePrefix: string, username: string |
 
     // Normalize both primitives' results into a common outcome so the shared
     // failure/collision handling below doesn't re-narrow the union.
-    let outcome: {ok: true; moved: number; errors: MoveSummary['errors']} | {ok: false; code?: string; message: string};
+    let outcome:
+      | {ok: true; moved: number; errors: MoveSummary['errors']}
+      | {ok: false; code?: string; message: string; existingKind?: 'file' | 'folder'};
 
     if (item.type === 'file') {
-      const r = await moveObject({
-        bucket,
-        sourceKey: item.key,
-        destKey: fileParent(item.key) + newName,
-        username,
-        overwrite
-      });
-      outcome = r.success
-        ? {ok: true, moved: 1, errors: []}
-        : {ok: false, code: r.error.code, message: r.error.message};
+      const destKey = fileParent(item.key) + newName;
+      const folder = await folderExists({bucket, prefix: `${destKey}/`});
+      if (!folder.success) {
+        outcome = {ok: false, code: folder.error.code, message: folder.error.message};
+      } else if (folder.data) {
+        outcome = {ok: false, code: 'Collision', message: `"${destKey}/" already exists.`, existingKind: 'folder'};
+      } else {
+        const r = await moveObject({bucket, sourceKey: item.key, destKey, username, overwrite: false});
+        outcome = r.success
+          ? {ok: true, moved: 1, errors: []}
+          : {ok: false, code: r.error.code, message: r.error.message};
+      }
     } else {
       outcome = {ok: false, code: 'PlaneRequired', message: 'Folders are renamed by the file operations service.'};
     }
@@ -116,14 +126,11 @@ export function useMove(bucket: string, sourcePrefix: string, username: string |
         setIsBusy(false);
         setRenameCollision({
           kind: item.type,
+          existingKind: outcome.existingKind ?? item.type,
           label: newName,
-          onOverwrite: () => {
-            setRenameCollision(null);
-            void runRename(item, newName, true);
-          },
           onRename: (n) => {
             setRenameCollision(null);
-            void runRename(item, n, false);
+            void runRename(item, n);
           },
           onCancel: () => {
             setRenameCollision(null);
@@ -216,7 +223,7 @@ export function useMove(bucket: string, sourcePrefix: string, username: string |
     summary,
     renameCollision,
     collision: moveCollision,
-    renameItem: (item, newName) => void runRename(item, newName, false),
+    renameItem: (item, newName) => void runRename(item, newName),
     moveItems: (items, destPrefix, destBucket = bucket) =>
       void runMove(items, destPrefix, destBucket, false, {moved: 0, errors: []}),
     dismissError: () => setError(null),

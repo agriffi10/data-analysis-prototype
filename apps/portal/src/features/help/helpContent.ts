@@ -119,7 +119,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         steps: [
           'In <b>Notifications</b>, find the message about the operation. Below it there is a <b>Review conflicts</b> link.',
           'The review lists the items that could not be placed, with a sample of what is in the way.',
-          'For a rename, choose <b>Use a different name…</b>, type a name that is free, and click <b>Request again</b>. Nothing is written over, and the request is sent again for that item only.',
+          'For a rename, choose <b>Use a different name…</b>, type a name that is free, and click <b>Request again</b>. A rename never writes over anything: a name a file or folder beside it already has is always refused, and there is no Overwrite for it. The request is sent again for that item only.',
           'Otherwise choose <b>Overwrite…</b>, read the confirmation, and confirm with <b>Overwrite</b>. Only the items that were in the way are sent again; your notification says what became of the rest.',
           'You get a fresh notification for the second request, the same as the first.'
         ],

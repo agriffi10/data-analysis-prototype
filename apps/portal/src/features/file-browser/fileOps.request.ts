@@ -167,6 +167,26 @@ export function conflictKind(conflict: NonNullable<NotificationPayload['conflict
 }
 
 /**
+ * Whether a run's conflicts are a rename's: the one shape whose re-submit never overwrites, since the
+ * plane refuses a rename onto a name a sibling already has whatever `onConflict` says.
+ *
+ * Asked through `requestVerb` on the re-submit the payload would build, so the conflict view and the
+ * in-progress row cannot come to disagree about what the user pressed. A payload too thin to build
+ * one is not a rename here; the plane still refuses it if it is.
+ *
+ * @param payload - The run's notification payload.
+ * @returns True when re-submitting it would be a rename.
+ */
+export function conflictIsRename(payload: NotificationPayload): boolean {
+  const request = buildResubmitRequest(
+    payload,
+    {requestId: payload.requestId, submittedAt: ''},
+    {onConflict: 'refuse'}
+  );
+  return request !== undefined && requestVerb(request) === 'Rename';
+}
+
+/**
  * Builds the re-submit of the items a run could not place, from the notification alone.
  *
  * **BOTH spaces come from the payload, never from the browser the user happens to be standing

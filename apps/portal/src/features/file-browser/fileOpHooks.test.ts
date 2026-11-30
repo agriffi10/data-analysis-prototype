@@ -19,7 +19,8 @@ vi.mock('./fileBrowser.service', async (importOriginal) => ({
   firstFreeName: vi.fn(),
   deleteObject: vi.fn(),
   createFolder: vi.fn(),
-  moveObject: vi.fn()
+  moveObject: vi.fn(),
+  folderExists: vi.fn().mockResolvedValue({success: true, data: false})
 }));
 
 vi.mock('./invalidateListing', () => ({

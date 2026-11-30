@@ -71,6 +71,10 @@ class _FakeS3:
             return {"ContentLength": 1}
         return {"ContentLength": 1, "LastModified": answer}
 
+    def list_objects_v2(self, Bucket, Prefix, MaxKeys):
+        held = sorted(key for key in self._destinations if key.startswith(Prefix))[:MaxKeys]
+        return {"KeyCount": len(held), "Contents": [{"Key": key} for key in held]}
+
 
 def _plan_body(items, on_conflict="refuse"):
     objects = sum(len(item["objects"]) for item in items)
@@ -304,3 +308,80 @@ def test_every_conflict_this_guard_records_is_worded_here_and_nowhere_borrowed()
 
     assert recorded == set(messages._REASON_ADDITIONS)
     assert recorded <= set(messages._BODIES)
+
+
+# ── A rename is judged by its name ───────────────────────────────────────────
+
+
+def _in_place(operation, item_key, prefix, target_name, dest_keys, destinations, on_conflict="refuse"):
+    """Installs one folder item named ``target_name`` into ``prefix``, and the event that sends it."""
+    item = {**_item(item_key, item_key.rstrip("/").rsplit("/", 1)[-1], dest_keys), "targetName": target_name}
+    plan = {**_plan_body([item], on_conflict), "operation": operation}
+    plan["destination"] = {"bucket": "user-bkt", "prefix": prefix}
+    fake = _FakeS3(plan, destinations)
+    clients._s3 = fake
+    event = _event(on_conflict=on_conflict)
+    event["operation"] = operation
+    event["source"] = {
+        "bucket": "user-bkt",
+        "root": "alice/",
+        "kind": "personal",
+        "name": "alice",
+        "items": [{"kind": "folder", "key": item_key, "targetName": target_name}],
+    }
+    event["destination"] = {
+        "bucket": "user-bkt",
+        "root": "alice/",
+        "kind": "personal",
+        "name": "alice",
+        "prefix": prefix,
+    }
+    return event
+
+
+@pytest.mark.parametrize(
+    ("sibling", "on_conflict", "sample"),
+    [
+        ("alice/f3/other.csv", "refuse", ["f3/"]),
+        ("alice/f3", "refuse", ["f3"]),
+        ("alice/f3/other.csv", "overwrite", ["f3/"]),
+    ],
+    ids=["sibling-folder", "sibling-file", "hand-built-overwrite"],
+)
+def test_a_rename_onto_a_name_a_sibling_has_is_refused_though_no_file_clashes(sibling, on_conflict, sample):
+    """Renaming ``f2`` onto a sibling ``f3`` whose files do not clash merged the two and reported a
+    rename, because the key sweep finds nothing in the way. The name is what is taken, by a folder
+    or a file of it, and a hand-built request answering overwrite is refused the same way.
+    """
+    event = _in_place(
+        "move", "alice/f2/", "alice/", "f3", ["alice/f3/a.csv"], {sibling: _BEFORE}, on_conflict
+    )
+
+    record = _outcome(m.handler(event, None), "alice/f2/")
+
+    assert (record["outcome"], record["reason"], record["sample"]) == (
+        "conflict",
+        "destination_occupied",
+        sample,
+    )
+    assert messages.item_clause(notify.gesture_of(event), record) == (
+        "something by that name is already there. Please choose a different name, or move what is "
+        "there first."
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "item_key", "prefix"),
+    [("move", "alice/in/f3/", "alice/"), ("copy", "alice/f2/", "alice/")],
+    ids=["move-into-a-folder-holding-it", "same-folder-copy"],
+)
+def test_a_move_or_copy_onto_an_existing_folder_still_MERGES(operation, item_key, prefix):
+    """Copy and Move keep merging: only the rename gesture is judged by its name, so a folder
+    landing on one that is already there is cleared when none of its files clash."""
+    event = _in_place(
+        operation, item_key, prefix, "f3", ["alice/f3/a.csv"], {"alice/f3/other.csv": _BEFORE}
+    )
+
+    record = _outcome(m.handler(event, None), item_key)
+
+    assert record["outcome"] == "cleared"
