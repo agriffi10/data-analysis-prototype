@@ -221,8 +221,11 @@ def init(service: str, max_stack_bytes: int | None = None, **defaults: object) -
     ``clients.sqs()`` so a warm container holds one boto3 SQS client across this path and the
     notifications path. Its message group is the EVENT — ``_message_group`` says why. The sink
     infers FIFO from the queue URL and sends each event's own ``log_id``, a per-event UUID, as its
-    deduplication id, which is why the queue must not enable content-based deduplication. The
-    same id is why a resend after a lost reply lands once inside SQS's five-minute window.
+    deduplication id, so a resend after a lost reply lands once inside SQS's five-minute window.
+
+    The sink refuses at construction a group id on a queue URL that does not end in ``.fifo``,
+    and this runs at module import in every instrumented function, so a refused sink falls back
+    to stdout with a warning rather than failing every cold start in the fleet.
 
     Without a queue URL, events go to stdout, and stdout in Lambda is CloudWatch. That is the
     one named exposure to the "narrative never reaches the console" rule, and the fallback
@@ -265,19 +268,27 @@ def init(service: str, max_stack_bytes: int | None = None, **defaults: object) -
     if _initialized:
         return
 
+    sink: object | None = None
     if LOGS_QUEUE_URL:
-        from log_foundry.sinks.sqs import SQSSink
+        try:
+            from log_foundry.sinks.sqs import SQSSink
 
-        sink: object = SQSSink(
-            LOGS_QUEUE_URL, client=clients.sqs(), message_group_id=_message_group
-        )
+            sink = SQSSink(LOGS_QUEUE_URL, client=clients.sqs(), message_group_id=_message_group)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "structured logging: the logs queue sink could not be built (%s: %s) — events "
+                "go to stdout, not the logs queue",
+                type(exc).__name__,
+                exc,
+            )
     else:
-        from log_foundry.sinks.stdout import StdoutSink
-
-        sink = StdoutSink()
         logger.info(
             "structured logging: LOGS_QUEUE_URL unset — events go to stdout, not the logs queue"
         )
+    if sink is None:
+        from log_foundry.sinks.stdout import StdoutSink
+
+        sink = StdoutSink()
 
     lf.configure(
         service=service,

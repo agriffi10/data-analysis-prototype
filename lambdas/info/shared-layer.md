@@ -285,8 +285,10 @@ inside an open span after 2.5 s : ['early']
 after flush()                   : ['early', 'span.start', 'span.end']
 ```
 
-A span shorter than the interval therefore still delivers nothing until a flush, and a longer one
-delivers its logs before its own `span.start`.
+The worker sweeps on its own clock, not the span's, so a short span usually delivers nothing until
+a flush, but one that straddles a worker tick ships its logs early, and a long one always does,
+before its own `span.start`. A test span lasts milliseconds, which is why draining before every
+read is what makes an absence mean "nothing was emitted".
 
 So a narrating helper that gains a step stops delivering that event before the assertion that reads
 it, and an absence over an undrained collector means "nothing has been flushed yet" — green for

@@ -95,3 +95,32 @@ def test_every_event_of_one_run_travels_in_a_group_of_its_own(monkeypatch, captu
     groups = [entry["MessageGroupId"] for entry in sent.entries]
     assert groups == [body["log_id"] for body in bodies]
     assert len(set(groups)) == len(groups)
+
+
+def test_a_queue_url_the_sink_refuses_falls_back_to_stdout_rather_than_failing_import(
+    monkeypatch, captured_events, caplog
+):
+    """A group id on a URL without ``.fifo`` is refused at construction, and init must survive it.
+
+    ``init`` runs at module import in every instrumented function, so a raise here is a cold start
+    that never completes, fleet-wide. The assertion is on the sink actually installed and on
+    nothing reaching the client, not on the absence of an exception alone: a fallback that kept
+    the refused sink's client would pass that and still deliver nowhere. ``captured_events`` is
+    requested for its teardown, which re-points delivery away from the sink ``init`` installs.
+    """
+    import log_foundry as lf
+    from log_foundry.sinks.stdout import StdoutSink
+
+    sent = _RecordingSQS()
+    monkeypatch.setattr(
+        observability, "LOGS_QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/1/dat-test-logs"
+    )
+    monkeypatch.setattr(observability, "_initialized", False)
+    monkeypatch.setattr(observability.clients, "sqs", lambda: sent)
+
+    with caplog.at_level("WARNING", logger=observability.logger.name):
+        observability.init(service="api")
+
+    assert isinstance(lf.get_config().sink, StdoutSink)
+    assert sent.entries == []
+    assert "the logs queue sink could not be built (ValueError" in caplog.text

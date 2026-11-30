@@ -47,8 +47,8 @@ eighteen of them capped, while the queue was still grouped by service. Each dest
 account is instead tallied across the waves and emitted once after the last, beside one summary
 for the sweep, so what a sweep emits is set by the destinations it touched and the conditions
 it reports once, never by the waves or messages it took. None of it can come back to the same
-invocation: the library releases a span's events when the span closes or on an explicit flush,
-the only span is the handler's own, and the only flush runs after it closes.
+invocation: the library ships an open span's events on its worker's interval, so what keeps the
+sweep's output out of its own waves is that every event is emitted after the last receive.
 
 Attributes:
   _sweep_id: Set once per invocation and prepended to every CloudWatch line by the filter below.
@@ -683,10 +683,10 @@ def handler(event, context):
 
     The sweep instruments itself, which is what makes the pipe verifiable end to end without
     instrumenting a control plane. Its own events go through the same queue and are collected by
-    the next scheduled sweep, never by this one: every event here sits on this handler's span,
-    and the library releases a span's events when the span closes or on an explicit flush — the
-    decorator's, which runs after it closes. A flush inside the loop would hand them to the
-    queue mid-run, where a later wave could receive them.
+    the next scheduled sweep, never by this one, because every event here is emitted after the
+    last wave's receive. Sitting on this handler's span does not hold them back: the library ships
+    an open span's events on its worker's interval, so an event emitted inside the loop would
+    reach the queue mid-run, where a later wave could receive it.
 
     While a session is active, though, every wave finds what arrived during the one before.
     Waiting for an empty receive would therefore chase arrivals to the wave cap for as long as
