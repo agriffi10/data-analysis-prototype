@@ -273,14 +273,20 @@ step applied as a plain function — each is a deliberate act rather than an ord
 star import is refused by ruff before this guard sees it.
 
 **Decorating a helper that already narrates changes WHEN its existing events are delivered.**
-log-foundry delivers an event emitted with no span open **synchronously**, and buffers one emitted
-**inside** a span until the worker flushes:
+log-foundry delivers an event emitted with no span open **synchronously**, and hands one emitted
+**inside** a span to the worker, which ships an open span's events about once a flush interval and
+holds the span's `span.start` until it closes:
 
 ```
-after a call with no span open : ['no span open']
-after a call inside a span     : ['no span open']
-after flush()                  : ['no span open', 'span.start', 'span open', 'span.end']
+after a call with no span open  : ['no span open']
+after a call inside a span      : ['no span open']
+after flush()                   : ['no span open', 'span.start', 'span open', 'span.end']
+inside an open span after 2.5 s : ['early']
+after flush()                   : ['early', 'span.start', 'span.end']
 ```
+
+A span shorter than the interval therefore still delivers nothing until a flush, and a longer one
+delivers its logs before its own `span.start`.
 
 So a narrating helper that gains a step stops delivering that event before the assertion that reads
 it, and an absence over an undrained collector means "nothing has been flushed yet" — green for

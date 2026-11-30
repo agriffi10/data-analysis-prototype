@@ -1068,6 +1068,7 @@ def test_the_stack_capture_claim_is_re_derived_rather_than_re_dated():
         "max_stack_bytes",
         "max_keys",
         "max_depth",
+        "sink_factory",
     }, f"Config's fields changed: {sorted(fields)} — re-read the stack-capture decision"
 
     with pytest.raises(ValueError):

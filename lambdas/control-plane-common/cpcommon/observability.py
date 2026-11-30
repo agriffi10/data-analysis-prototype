@@ -220,8 +220,9 @@ def init(service: str, max_stack_bytes: int | None = None, **defaults: object) -
     untouched, so CloudWatch still receives every one of them. Its client comes from
     ``clients.sqs()`` so a warm container holds one boto3 SQS client across this path and the
     notifications path. Its message group is the EVENT — ``_message_group`` says why. The sink
-    infers FIFO from the queue URL and mints a UUID deduplication id per event, which is why the
-    queue must not enable content-based deduplication.
+    infers FIFO from the queue URL and sends each event's own ``log_id``, a per-event UUID, as its
+    deduplication id, which is why the queue must not enable content-based deduplication. The
+    same id is why a resend after a lost reply lands once inside SQS's five-minute window.
 
     Without a queue URL, events go to stdout, and stdout in Lambda is CloudWatch. That is the
     one named exposure to the "narrative never reaches the console" rule, and the fallback

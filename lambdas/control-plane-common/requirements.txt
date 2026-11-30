@@ -56,9 +56,12 @@ PyJWT[crypto]>=2.8,<3
 #    filter on `fields.request_id` returns the span's narration AND the span.end carrying the
 #    duration and outcome — the record actually worth finding — rather than the narration alone.
 # 5. A `stamp`/`info` OUTSIDE a span emits SYNCHRONOUSLY on the caller's thread, where one inside a
-#    span is buffered until the worker flushes. This is why the orphan path is the one that used to
-#    raise into the verb, and it is why decorating a helper that already narrates changes when its
-#    existing events are delivered.
+#    span is handed to the worker, which ships an OPEN span's events about once a flush interval
+#    and holds its `span.start` until the close. This is why the orphan path is the one that used
+#    to raise into the verb, and why decorating a helper that already narrates changes when its
+#    existing events are delivered. It also means a verb Lambda kills at its timeout has shipped
+#    its narration up to the last interval, and that a span's logs can reach the queue BEFORE its
+#    `span.start`, which nothing reads in order: the sweep partitions by each event's timestamp.
 # 6. `MultiSink` re-raising when every child fails does not reach this repo: the sink here is
 #    SQSSink ALONE (SPEC-127, asserted).
 # 7. The non-JSON sinks' datetime storage does not reach it either — mongo/postgres/sqlite/
@@ -67,4 +70,4 @@ PyJWT[crypto]>=2.8,<3
 # 6 and 7 are stated without a version deliberately. They were introduced before this pin, so
 # naming their release would leave a superseded version string in the one block a sweep exists to
 # clear; and attributing them to this pin would be false. The disposition holds for every version.
-log-foundry==1.0.0
+log-foundry==1.3.0

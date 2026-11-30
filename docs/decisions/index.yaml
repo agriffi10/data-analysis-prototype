@@ -801,7 +801,7 @@ areas:
         status: "stable"
         path: "docs/decisions/control-planes/the-lock-protocol-is-cpcommons-extracted-ahead-of-its-second-consumer.md"
       - title: "The log-foundry pin, and what a library upgrade owes the code written around it (SPEC-224)"
-        fence: "The fleet pins `log-foundry==1.0.0` exactly and core-only, and a bump owes a check of everything built around the old version: a workaround the library makes redundant is retired, and a claim anchored to a version is re-checked."
+        fence: "The fleet pins `log-foundry==1.3.0` exactly and core-only, and a bump owes a check of everything built around the old version: a workaround the library makes redundant is retired, a claim anchored to a version is re-checked, and a timing the release changes is re-measured wherever the repo states it, since a green suite cannot see one."
         status: "stable"
         path: "docs/decisions/control-planes/the-log-foundry-pin-and-what-a-library-upgrade-owes-the-code-written.md"
       - title: "The logs queue is grouped per event, because a FIFO group is the sweep's ceiling (2026-09-11)"
