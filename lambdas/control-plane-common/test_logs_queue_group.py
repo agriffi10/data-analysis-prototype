@@ -98,14 +98,16 @@ def test_every_event_of_one_run_travels_in_a_group_of_its_own(monkeypatch, captu
 
 
 def test_a_queue_url_the_sink_refuses_falls_back_to_stdout_rather_than_failing_import(
-    monkeypatch, captured_events, caplog
+    monkeypatch, captured_events, caplog, capsys
 ):
     """A group id on a URL without ``.fifo`` is refused at construction, and init must survive it.
 
     ``init`` runs at module import in every instrumented function, so a raise here is a cold start
     that never completes, fleet-wide. The assertion is on the sink actually installed and on
     nothing reaching the client, not on the absence of an exception alone: a fallback that kept
-    the refused sink's client would pass that and still deliver nowhere. ``captured_events`` is
+    the refused sink's client would pass that and still deliver nowhere. The probe is emitted with
+    no span open, which the library delivers synchronously, so it has reached a sink by the time
+    the assertions read. ``captured_events`` is
     requested for its teardown, which re-points delivery away from the sink ``init`` installs.
     """
     import log_foundry as lf
@@ -121,6 +123,9 @@ def test_a_queue_url_the_sink_refuses_falls_back_to_stdout_rather_than_failing_i
     with caplog.at_level("WARNING", logger=observability.logger.name):
         observability.init(service="api")
 
+    observability.info("fallback probe")
+
     assert isinstance(lf.get_config().sink, StdoutSink)
+    assert "fallback probe" in capsys.readouterr().out
     assert sent.entries == []
     assert "the logs queue sink could not be built (ValueError" in caplog.text

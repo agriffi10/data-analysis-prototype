@@ -227,10 +227,10 @@ def init(service: str, max_stack_bytes: int | None = None, **defaults: object) -
     and this runs at module import in every instrumented function, so a refused sink falls back
     to stdout with a warning rather than failing every cold start in the fleet.
 
-    Without a queue URL, events go to stdout, and stdout in Lambda is CloudWatch. That is the
-    one named exposure to the "narrative never reaches the console" rule, and the fallback
-    stays anyway because it is the cold-start safety property this whole module is shaped
-    around. It exposes nothing CloudWatch does not already hold.
+    Without a queue URL, or with one whose sink cannot be built, events go to stdout, and stdout
+    in Lambda is CloudWatch. That is the one named exposure to the "narrative never reaches the
+    console" rule, and the fallback stays anyway because it is the cold-start safety property
+    this whole module is shaped around. It exposes nothing CloudWatch does not already hold.
 
     ``max_stack_bytes`` is a NAMED parameter rather than one more entry in ``defaults``, and
     the distinction is not cosmetic: passed through ``**defaults`` the name would be stamped on
