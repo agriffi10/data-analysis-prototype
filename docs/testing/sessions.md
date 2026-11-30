@@ -1,12 +1,57 @@
 # Live-check session log
 
-What was actually run against deployed prod, when, and what it returned. **This is the evidence
-behind every DISCHARGED row** in [`owed.md`](owed.md) — the scripts say what to assert, this says
-what happened.
+What was actually run against deployed prod, when, and what it returned (a non-live measurement is
+headed *Measurement* and says so). **This is the evidence behind every DISCHARGED row** in
+[`owed.md`](owed.md) — the scripts say what to assert, this says what happened.
 
 Add a new section at the top after each session, following [`e2e.md`](e2e.md) §5. Record the
 username, the browser and width, and every instrument used — each one is a way the run differed
 from a user's.
+
+---
+
+## Measurement — 2026-11-30 (the dialog drag's selection: not a defect)
+
+Not a live session: no deployed app, no signed-in account; the evidence behind the closed drag
+defect in [`owed.md`](owed.md). **Instruments:** headless Chrome at a 1200×800 window, driven over
+the DevTools protocol (`Input.dispatchMouseEvent`: a press, twelve moves fifteen milliseconds apart,
+a release), so native input rather than DOM events. The page was a throwaway Vite harness rendering
+the real `RenameDialog` (so `FormDialog`, `Modal`, `focus-trap-react` and `useBackdropDismiss`) from
+`8af689b8f`, beside a plain `<input>` holding the same `up1129_04`. Claude in Chrome was not
+connected.
+
+**From an empty selection.** The driver set each field's selection to 0–0 before every drag, then
+pressed at offset 5 or past the end of the text (offset 9) and released level to the left,
+below-left, below, to the right or above. The plain field and Rename gave the same selection on all
+ten: left 0–5 and 0–9, below-left 5–9 and 9–9, below 5–9 and 9–9, right 5–9 and 9–9, above 0–5 and
+0–9. A static page with no React and no focus trap, its input in a fixed scrim and then with the
+scrim removed, gave the same pattern from offset 4 (0–4, 4–9, 4–9, 4–9, 0–4). The dialog stayed open
+after every release. An event log showed the selection change on the moves, before any `pointerup`,
+`mouseup` or `click`; the handlers that run on the press (focus-trap's capture `mousedown`, the
+scrim's `onPointerDown`) set no selection, and none runs on a move. `user-select: none` on the scrim
+changed nothing, and nor did `pointer-events: none` on it with the panel set back to `auto` (on the
+scrim alone it is inherited and the field cannot be pressed at all).
+
+**From the selection Rename opens with.** Rename selects the whole name on open (`autoFocusSelect`).
+A press inside that selection behaves differently, in a plain field with its text selected exactly
+as in Rename: released left or above, 0–0; below or to the right, 9–9; kept inside the field, 0–0.
+With the plain field given the rename input's exact rect and the same press and release points, ten
+drags and their ten repeats matched. With release points taken from each field's own edges instead,
+three of ten differed, so this case needs identical points to compare.
+
+**A second, independent run on the same harness used a stricter control:** the plain field given the
+rename input's exact rect, classes and value, with content below it, and identical press and release
+points. Four press points against eighteen release points around the dialog, at 0, 1, 3, 12 and 40
+moves, gave 360 pairs with no difference; a 30-character name gave 72 pairs with none.
+
+So the 2026-11-29 "collapse to 9–9" below is what a plain field does under the same drag, not the
+dialog. Which drag it was is inferred, because that record gives neither the start nor the release
+point. Its drag kept inside the field left 1–9, which fits a press at or past the end of the name
+dragged left to offset 1; the same press released below or to the right gives 9–9 in a plain field.
+A press inside the name Rename had just selected, released below or to the right, gives 9–9 too.
+Either way the record's "same drag" cannot have been exact, since a matched drag gives the same
+result in both fields. Its plain-field control (2–16) was not matched to either. One live re-run
+with a matched control is still owed.
 
 ---
 
@@ -84,6 +129,8 @@ released past its edge onto the page left the selection at 2–16. In Rename for
 `owed1129_ren/dest/up1129_04.csv`, a drag from inside the name field kept inside the dialog left 1–9;
 the same drag released over the backdrop left the dialog open but the selection **collapsed to 9–9,
 on two drags**. A plain click on the backdrop closed it. The fix was proposed as its own session.
+**Superseded 2026-11-30:** not a defect. A plain field gives 9–9 under either drag that could have
+produced it, and the control was matched to neither (the entry above).
 
 **The emptied spaces.** After deleting both throwaway spaces: an in-page `delete` of `owed1129_a` as
 its original owner was accepted by the API (200) and refused by the plane at authorize,
