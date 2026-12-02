@@ -1225,7 +1225,9 @@ version floor and the rollout below are a single piece of work rather than three
 **What driver users do NOT get, and it is not a regression.** The Access Grants entitlements §3.9 and
 §3.11 issue for personal prefixes and shared-space prefixes serve the **portal's file browser**. A
 driver user queries the **catalog**: reaching their personal database or a shared space's database
-from Excel needs the matching Lake Formation grant, which this app already issues. Nothing here gives
+from Excel needs the matching Lake Formation grant, ~~which this app already issues~~ which the
+identity-shaped pass issues to the user's own principal (§3.12, *The bare minimum per user*; what this
+app issues today goes to the portal role, not the user). Nothing here gives
 Excel a file browser and nothing in this plan proposes one.
 
 #### The migration — confirmed necessary, 2026-08-24
@@ -1648,16 +1650,17 @@ above. Anything not in the first table is created on first use or read as empty 
 | Resource | Today it comes from | Without it |
 |---|---|---|
 | A **username claim** in the token: present, catalog-safe, and the same name every time | the token; under [B], the bridge's Pre-Token-Generation trigger reading the identity index | Sign-in is refused (`apps/portal/src/server/session/handlers.ts`), and so is every API call (`cpcommon/auth.py`). A name that fails the catalog rule fails every API call (`identity.py`). |
-| **[B] only: the identity-index entry** for the person (§6.1, *The bridge pool as designed*) | target design; nothing writes it yet | No username claim, so the row above. |
+| **[B] only: the identity-index entry** for the person (§6.1, *The bridge pool as designed*) | target design: the provisioner writes it (*What it does not do*, below); no code writes it yet | No username claim, so the row above. Where it falls in the order is a Phase 0 choice: written last, "can sign in" implies "provisioned" and the early-sign-in window that finding 2 guards closes. |
+| The **prefix marker** `{username}/DO_NOT_DELETE.txt` | the browser, when Files first loads (`ensurePrefixMarker`), which is deleted at cutover | Today: nothing fails, because the browser writes it. In the target: the user is not a valid recipient for file send, table share or shared-space membership (§6.1, *The recipient check moves to the prefix marker*), and is absent from the username directory until their own first write creates the folder. Write it **first**, before the database (provisioned-space item 1 above). |
 | The **Glue database** named exactly the username | `provision_user`, from the Cognito post-confirmation trigger or `backfill.py` | Query's schema node waits on "Setting up your database…" indefinitely, and Data Explorer says the tables are unavailable and to contact the administrator. |
 | The **Lake Formation grant** on that database and its tables to the portal role | `provision_user` | The catalog read is refused, and Query shows "Couldn't load this schema". This is inferred from the empty `IAMAllowedPrincipals` defaults, and has not been measured live. |
 | The **`portal-managed` LF-Tag** on that database | `provision_user`, last | The user's own Query keeps working. Table Builder, Table Share and Data Quality cannot create a table there, because their roles get that right only through the tag (item 9 below). |
-| The **prefix marker** `{username}/DO_NOT_DELETE.txt` | the browser, when Files first loads (`ensurePrefixMarker`), which is deleted at cutover | Today: nothing fails, because the browser writes it. In the target: the user is not a valid recipient for file send, table share or shared-space membership (§6.1, *The recipient check moves to the prefix marker*), and is absent from the username directory until their own first write creates the folder. Write it first (item 1). |
-| **Phase 5 onwards: the identity-shaped grants**: a **Lake Formation grant to the user's own Identity Center principal** on their personal database and its tables; the S3 Access Grant on the user's prefix (and on their query-results location in any case, §3.9); and §3.11's per-(member, space) pairs | target design; no code yet | Every query runs on the Identity Center workgroup, where Lake Formation resolves **this user's** grants (§3.5, step 3a), so without the first one the user cannot query their own database. Without the second, the file browser and query results are refused. See *the two passes*. |
+| **Phase 5 onwards: the identity-shaped grants**, after SCIM has created the user and before their queries or storage move onto the identity-enhanced session: a **Lake Formation grant to the user's own Identity Center principal** on their personal database and its tables, with the set **derived as §3.11 derives a member's** (the role's Lake Formation set intersected with what `portal-role-analytics.json.tftpl` allows on the personal database, never `provision_user`'s role set copied); the S3 Access Grant on the user's prefix in the literal form, or a separate one on their query-results location under the narrowed form (§3.9); and §3.11's per-(member, space) pairs | target design; no code yet | Every query runs on the Identity Center workgroup, where Lake Formation resolves **this user's** grants (§3.5, step 3a), so without the first one the user cannot query their own database. Without the second, the file browser and query results are refused. See *the two passes*. |
 
 **Not needed in advance**, each verified as created on use or read as empty:
 - **Created on first use:**
-  - `{username}/saved_queries/DO_NOT_DELETE.txt`, which the browser writes when Query mounts;
+  - `{username}/saved_queries/DO_NOT_DELETE.txt`, which the browser writes when Query mounts, and
+    which saving a query creates anyway if Phase 1's removal of prefix-establishing writes takes it;
   - `user_settings/query-history.json`, written on the first query;
   - `user_settings/notifications.json`, which the notifications writer creates on `NoSuchKey`;
   - the Athena results under `{username}/system_settings/athenaresults/`.
@@ -1691,15 +1694,16 @@ There is no per-user IAM, workgroup or queue. **Do not pre-write `user_settings`
    is Query's `DatabaseNode.tsx` only. Phase 1's "Delete the sign-up UI surface" lists that empty
    state for deletion, which the next sentence there corrects: its sign-up wording goes, and the
    state stays.
-3. **One per-user Access Grant is owed in either form.** *The two passes* says the prefix grant is
-   owed only "if Phase 0 chooses the literal per-user form". §3.9 settles that the query-results
-   location needs a literal per-user grant even under the narrowed form.
+3. **One per-user Access Grant is owed in either form.** *The two passes* used to say the prefix
+   grant is owed only "if Phase 0 chooses the literal per-user form", but §3.9 settles that the
+   query-results location needs a literal per-user grant under the narrowed form. The table's
+   Phase 5 row is now the statement of record.
 4. **Nothing yet grants the user's own Identity Center principal on their personal database, and
    the plan needs it.** `provision_user` grants the portal role only, and §3.10's "which this app
    already issues" refers to that role's grant. But §3.5 runs every query on the Identity Center
    workgroup, as the propagated identity, and §3.7 denies by default. So the identity-shaped pass
-   must issue a Lake Formation grant on `{username}` and its tables to that user's principal, beside
-   the Access Grant. Phase 5's cross-plane join re-test depends on it too.
+   must issue it, as the table's Phase 5 row specifies. Phase 5's cross-plane join re-test depends
+   on it too.
 
 #### What must be true
 
@@ -1869,10 +1873,9 @@ A grant binds an **Identity Center user**, not a string. So the work splits by w
 
 - **The name-shaped pass** (items 1–4 above) needs only a catalog-safe username. It can run as soon
   as the bucket and the catalog exist — Phase 2, before SCIM has necessarily finished.
-- **The identity-shaped pass** — a Lake Formation grant to the user's principal on their personal
-  database (*The bare minimum per user*, finding 4), the S3 Access Grant on the user's prefix, if
-  Phase 0 chooses the literal per-user form (§3.9), and on their query-results location in either
-  form, plus the per-(member, space) pairs of §3.11 — needs a resolvable
+- **The identity-shaped pass** — the Lake Formation grant to the user's own principal, the Access
+  Grant and §3.11's per-(member, space) pairs, specified in *The bare minimum per user*'s Phase 5
+  row — needs a resolvable
   Identity Store principal, so it cannot run until SCIM has created that user. It belongs to
   **Phase 5**, and it follows §3.11's rule that an unresolvable user is a **refusal, not a skip**,
   with distinct reasons for "not provisioned yet" and "the directory is unhealthy".
@@ -4098,8 +4101,7 @@ databases, still on the shared role and principal tag.
 - The grant plumbing is this repo's existing model — the portal's IaC owns the LF admin list and
   the `portal-managed` LF-Tag machinery (§4.2) — rather than a change request to another team.
 - Confirm the Athena workgroup and its enforced output location. The app writes results in
-  **three shapes**: the SPA uses `s3://{bucket}/{username}/athenaresults/` (`query.service.ts`
-  line 22), table-share uses `s3://{destBucket}/{database}/athenaresults/{actor}/`, and
+  **three shapes**: the SPA uses `s3://{bucket}/{username}/system_settings/athenaresults/`, table-share uses `s3://{destBucket}/{database}/athenaresults/{actor}/`, and
   data-quality uses `{space_root}/athenaresults/data-quality/{requestId}`
   (`dq_start_profile_query.py` line 56). A workgroup enforcing an output location overrides all
   three, and any code reading results back from the path it requested will break.
@@ -4196,8 +4198,10 @@ on any IAM role. The design is §3; the work items are here.
   credentials on that bucket is denied. G9 passed on a throwaway bucket with no such policy, so it
   could not catch this (§3.12 item 5's trap). **Gate G9 (§5.5) must have passed** before the API
   presigns from these credentials; it did, on 2026-11-15.
-- **Run the provisioner's identity-shaped pass** (§3.12) — the per-user Access Grant, if Phase 0
-  chose the literal form. It could not run in Phase 2 because a grant binds an Identity Center user
+- **Run the provisioner's identity-shaped pass** (§3.12) — the Lake Formation grant to each user's
+  own principal on their personal database, and their Access Grant, both as *The bare minimum per
+  user*'s Phase 5 row specifies, landing **before** that user's queries or storage move onto the
+  identity-enhanced session. It could not run in Phase 2 because a grant binds an Identity Center user
   rather than a string, so it waits on SCIM. An unresolvable user is a **refusal naming the user**,
   never a skip, and "not in Identity Center yet" and "the directory is unhealthy" get different
   reasons.
