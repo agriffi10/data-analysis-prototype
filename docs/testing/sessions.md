@@ -10,6 +10,108 @@ from a user's.
 
 ---
 
+## Live-check session — 2026-12-02, afternoon (the owed rows a read-only CLI can reach)
+
+**Instruments.** The AWS CLI as the laptop's IAM user `tofu-deploy-user`, read-only calls only, from
+16:46Z; `curl`; a Python scan over downloaded log objects that returned counts and lengths, never
+values. No browser: the web tier was switched off at 16:31Z, after the morning sitting.
+
+- **`glue:GetDatabase` under a Lake Formation denial.** The caller is not among the six Lake
+  Formation admins, and `get-databases` listed nothing. `get-database` on `agriffith`,
+  `shared_dwb_team` and `remint1129_a` each answered `AccessDeniedException`, *Insufficient Lake
+  Formation permission(s): Required Describe on <name>*; on `owed_sweep_no_such_db_20261202`,
+  `EntityNotFoundException`. The backfill catches only the second.
+- **The stack scrub, on refusals already logged.** `logs/service=api/` for 2026-08-27 (151 records),
+  2026-09-21 (5,139) and 2026-09-22 (3,860). Control: `verification_failed` four times on 08-27 and
+  twice on 09-21, both at 22:46:22Z, the real token with one signature character changed. The scan:
+  no `eyJ` segment of 8 or more characters and no base64url run of 300 or more, in any of the three;
+  on a planted line holding a real-shaped RS256 header and 342-character signature it found one and
+  342.
+- **A presigned `GET` outliving its URL.** `logs/service=observability/year=2026/month=08/day=15/data.jsonl`
+  (17,515,264 B), presigned for 60 s and fetched at 100 KB/s: all 17,515,264 bytes, HTTP 200, in
+  171 s. Control: a 2 s URL requested 5 s after minting answered 403, and a fresh one's first 100
+  bytes 206.
+- **The converter's throughput row** closed on its already-recorded reading (2026-09-10, the
+  second sitting): nothing was run for it.
+
+**Not runnable today, read first:** the log-sweep tick (the queue's busiest ten minutes since
+2026-11-29 carried 733 messages, under the row's 3,000) and the archive plane's cold start (no
+archive has run since 2026-09-29).
+
+---
+
+## Live-check session — 2026-12-02 (the owed rows one signed-in session can reach)
+
+**What was under test.** `92dc67ee0` (#1061), served after this session switched the tier on inside
+the PR queue lock: Deploy Infrastructure run 46899274090, then Deploy SPA image run 46900279556, both
+green; task definition `dat-prod-spa:313`, one deployment. No deploy ran until the sitting ended.
+Username `agriffith`. Two browsers: Andrew's own Chrome, run by hand from numbered steps, for every
+row that needs a gesture, a painted frame, DevTools or a password; and Claude in Chrome, in a tab
+that read `visibilityState: visible` and `innerWidth` 1512 throughout, for the rest. Fixtures went
+to `agriffith/owed1202/` and `agriffith/owed1202_filter/` through the Upload drawer.
+
+**Run by Andrew.**
+- **A fresh sign-in from an incognito window.** A deep link to `/query?db=agriffith` went to the
+  Hosted UI; the sign-in landed back on `/query?db=agriffith`, with no `redirect_mismatch`; **Sign
+  out** reached the signed-out home page with no Cognito error; `/files` then sent the window back
+  to sign-in. That is the callback list, the logout list and the deep link's private-browsing
+  repeat.
+- **Cmd+R during an upload.** A click on Files, then a 1.1 GB upload; Cmd+R while it ran raised
+  *Reload site?*; **Cancel** kept the page, and the drawer's progress rose to *Uploaded*.
+- **No light frame.** `/query` in dark mode, hard-reloaded three or four times in a foreground tab:
+  no light frame seen.
+- **A presigned `PUT` outliving its URL.** `throttle-60mb.bin`, 60 MB, under the 112.5 MB multipart
+  threshold, so one `PUT` on one 900 s URL, uploaded under a DevTools custom profile of 400 kbit/s
+  upload; it took about 20 minutes and completed.
+- **A query held past the ceiling.** A long `UNNEST` cross join on Query, its status URL
+  `/api/v1/queries/<id>` overridden with its own `RUNNING` body, so every later poll read
+  `RUNNING`. At 30 minutes the amber **Still running** banner appeared, naming
+  `edb5c39b-457b-4323-9dec-9044d84e5e22`, with the exact text; an Offline toggle after it brought no
+  further status request; History read **Unknown**. The bar itself was not looked at before Andrew
+  navigated away. This session then found
+  `system_settings/athenaresults/edb5c39b-457b-4323-9dec-9044d84e5e22.csv` (19 B) in Files, on page 3
+  of that folder.
+
+**Run by this session.**
+- **Rename refuses a sibling's name.** Folder `a` renamed to `b`: accepted, run in the background,
+  and the notification read *1 item needs your attention: "a" - something by that name is already
+  there. Please choose a different name, or move what is there first.*; **Review conflicts** offered
+  *Close* and *Use a different name…* and nothing else, and no button anywhere on the page named
+  Overwrite; `a/` still held `a1.txt` and `b/` only `b1.txt`. The Rename dialog locks a file's
+  extension, so the file cases were `a.txt` renamed to base `y` (onto `y.txt`) and an extensionless
+  `q` renamed to `a` (onto folder `a`): *A file named "y.txt" already exists.* and *A folder named
+  "a" already exists.*, each with *Rename* and *Cancel* only. Then `b/a/b1.txt` was uploaded and
+  folder `a` moved into `b`: *Moved 1 item to "b".*, and `b/a/` held `a1.txt` and `b1.txt`.
+- **A drag out of Rename.** A plain `<input>` injected into the page, holding `selectiondragcheck`
+  with nothing selected: a press at offset 9 released at x = 300, well left of the field and level with it, read 0–9.
+  Rename on `selectiondragcheck.txt`: a click at the end of the name cleared the opening 0–18
+  selection to 18–18, and after 1.5 s the same press released over the backdrop, level with the
+  field, left the dialog open with 0–9 selected; a plain click there closed it. Both drags were the
+  extension's `left_click_drag`.
+- **Tables in autocomplete.** In Query, after the editor took focus, typing `SELECT * FROM
+  agriffith.` opened the suggest widget with `order_referring_second`, `order_referring_two`,
+  `orders`, `spec_256_check` and `up1129_spec271`; `SELECT * FROM shared_dwb_team.` gave
+  `orders_sent`. The sidebar showed no tables in `remint1129_a`, `remint1129_b` or
+  `spec248_slot_check`, so those had nothing to offer.
+
+### Retired, not run
+
+Andrew retired these on the day as not needed: the listing after a real focus return (SPEC-190),
+the runtime-config failure screen through DevTools overrides (SPEC-192), the help chunk blocked then
+**Try again**, the nav rail on the first render after `/auth/session` (SPEC-264), and the
+render-scope arc's feel lines (SPEC-271's ticking, SPEC-272's and SPEC-273's pace, Filter by value at
+1,000 values). The table `owed1202_filterowed1202_filter` was built for the last of these and was
+not used. Afterwards it was dropped, and `owed1202/`, `owed1202_filter/`, the 1.1 GB and the 60 MB
+upload were deleted through the portal.
+
+### Not run
+
+The bar's state beside the **Still running** banner, and the Data Explorer's half of the same check;
+the presigned **download** half of the receipt premise; the help guides across a deploy; SPEC-192's
+two-deployment window; SPEC-202's genuinely expired token.
+
+---
+
 ## Measurement — 2026-11-30 (the dialog drag's selection: not a defect)
 
 Not a live session: no deployed app, no signed-in account; the evidence behind the closed drag

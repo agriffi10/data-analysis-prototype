@@ -20,7 +20,10 @@ sends files down the wrong path with **nothing failing**. Rejected in favour of 
 **This makes the design correct under either reading of the expiry premise, which is not the same as
 settling it.** SPEC-198 accepted, unmeasured, that S3 evaluates a presigned expiry at request
 *receipt*. A part minted immediately before it is sent and sized to finish in *half* its window is
-sound either way. The premise stays owed, because it still governs a presigned **download**.
+sound either way. ~~The premise stays owed, because it still governs a presigned **download**.~~
+The premise was measured on 2026-12-02 and holds for both: a single `PUT` and a presigned `GET`
+each ran past their URL's expiry and completed, while a `GET` URL first used after expiry was
+refused (`docs/testing/sessions.md`, 2026-12-02).
 
 **Where the design would fail silently, and what holds each one.** A part that cannot be placed by
 its number corrupts the object with S3's blessing — every ETag is genuine, the assembly succeeds,
@@ -52,6 +55,10 @@ needs server-side upload state, which is a different decision from this one. Its
 arbitrary-precision and float conversion turns an expected refusal into a 500 carrying a stack.
 
 ## History
+
+### 2026-12-02
+
+- **Changed:** the receipt premise was measured live, for an upload and a download; the claim above is rewritten from "owed" to measured.
 
 ### 2026-08-29
 

@@ -27,12 +27,17 @@ ask, which role chaining makes real at one hour.
 
 **What this does NOT fix.** An upload slower than the configured window still depends on S3
 evaluating a presigned expiry when it **receives** the request rather than when the transfer
-completes — SPEC-198 FR-005 AC8, read from AWS's documentation and unmeasured. This change makes
-that check *interpretable*: a failed multi-GiB upload can now only mean the premise is false, where
-before it could equally have meant a short draw. The real answer to a transfer longer than any
+completes — SPEC-198 FR-005 AC8, ~~read from AWS's documentation and unmeasured~~ measured and
+confirmed on 2026-12-02 (`docs/testing/sessions.md`). This change made
+that check *interpretable*: a failed multi-GiB upload could then only mean the premise was false,
+where before it could equally have meant a short draw. The real answer to a transfer longer than any
 window is multipart, which is SPEC-216.
 
 ## History
+
+### 2026-12-02
+
+- **Changed:** the receipt premise was measured live, for an upload and a download; the claim above is rewritten from "owed" to measured.
 
 ### 2026-08-27
 
