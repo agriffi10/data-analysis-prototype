@@ -168,7 +168,8 @@ outside this project, and the four orderings that have a wrong answer in both di
   split lives; an untagged passage applies to both.
 - **Touching provisioning / de-provisioning** (creating or deleting user/space resources, the
   account-wide LF singletons) → **§3.12 first** — a user's space is created by a portal-owned
-  provisioner from a known username list, before anyone signs in, and that section carries what has
+  provisioner from a known username list, before anyone signs in, and that section carries the
+  bare minimum each user needs before a first sign-in (*The bare minimum per user*), what has
   to be true for it and what de-provisioning still does not answer. Then §4.4 and §6.2
   (portal-created singletons and their ownership), and §6.3 (destructive paths during the
   sync-and-seed window).
@@ -1634,6 +1635,65 @@ module, only its Cognito trigger.
 
 **A fifth item exists and cannot run in the same pass** — see *the two passes*, below.
 
+#### The bare minimum per user, whatever process creates them
+
+Users are created ahead of time by a process other than sign-in, so this is the contract that
+process has to meet: what must already exist for a user's **first** sign-in and first use to raise no
+error. It was checked against the code on 2026-12-02 (`provision_user`, the sign-in handlers, the
+API's identity minting, and every per-user read a first visit makes), not taken from the prose
+above. Anything not in the first table is created on first use or read as empty when absent.
+
+**Must exist before the user's first sign-in:**
+
+| Resource | Today it comes from | Without it |
+|---|---|---|
+| A **username claim** in the token: present, catalog-safe, and the same name every time | the token; under [B], the bridge's Pre-Token-Generation trigger reading the identity index | Sign-in is refused (`apps/portal/src/server/session/handlers.ts`), and so is every API call (`cpcommon/auth.py`). A name that fails the catalog rule fails every API call (`identity.py`). |
+| **[B] only: the identity-index entry** for the person (§6.1, *The bridge pool as designed*) | target design; nothing writes it yet | No username claim, so the row above. |
+| The **Glue database** named exactly the username | `provision_user`, from the Cognito post-confirmation trigger or `backfill.py` | Query's schema node waits on "Setting up your database…" indefinitely, and Data Explorer shows an error asking the user to contact the administrator. |
+| The **Lake Formation grant** on that database and its tables to the portal role | `provision_user` | The catalog read is refused, and Query shows "Couldn't load this schema". This is inferred from the empty `IAMAllowedPrincipals` defaults, and has not been measured live. |
+| The **`portal-managed` LF-Tag** on that database | `provision_user`, last | The user's own Query keeps working. Table Builder, Table Share and Data Quality cannot create or describe a table there, because their roles are granted only through the tag (item 9 below). |
+| The **prefix marker** `{username}/DO_NOT_DELETE.txt` | the browser, when Files first loads (`ensurePrefixMarker`), which is deleted at cutover | Today: nothing fails, because the browser writes it. In the target: the user is not a valid recipient for file send, table share or shared-space membership (§6.1, *The recipient check moves to the prefix marker*), and is absent from the username directory. Write it first (item 1). |
+| **Phase 5 onwards: the identity-shaped grants**: the S3 Access Grant on the user's prefix (and on their query-results location in any case, §3.9), plus §3.11's per-(member, space) pairs | target design; no code yet | The file browser and query results are refused for that user. See *the two passes*. |
+
+**Not needed in advance**, each verified as created on use or read as empty:
+- **Created on first use:**
+  - `{username}/saved_queries/DO_NOT_DELETE.txt`, which the browser writes when Query mounts;
+  - `user_settings/query-history.json`, written on the first query;
+  - `user_settings/notifications.json`, which the notifications writer creates on `NoSuchKey`;
+  - the Athena results under `{username}/system_settings/athenaresults/`.
+- **Read as empty when absent:**
+  - `user_settings/shared-connections.json`;
+  - the data-quality runs index and the archive index;
+  - `memberships/{username}.json` in the admin bucket, read only when `MEMBERSHIP_SOURCE=index`, and an error other than `NoSuchKey` still raises;
+  - the `custom:shared_space_k` attributes.
+- **Not stored per user:**
+  - the `username` principal tag, which the API stamps from the claim on every request;
+  - the session item, which is keyed by session id.
+
+There is no per-user IAM, workgroup or queue. **Do not pre-write `user_settings`** (item 6).
+
+**Four things this check found that the rest of the plan does not yet carry:**
+1. **There is a second browser-side marker writer.** `ensureSavedQueriesFolder`
+   (`features/saved-queries/savedQueries.service.ts`, called from `useSavedQueryFlow.ts`) writes
+   `{username}/saved_queries/DO_NOT_DELETE.txt`. That brings `{username}/` into existence, so the
+   prefix appears in the directory and the roster for a user the provisioner never ran for. §6.3's
+   removal list and §9 name only `ensurePrefixMarker`. Either remove this writer at cutover too, or
+   accept that "has a prefix" does not mean "provisioned". The recipient check must read the
+   top-level marker key, never "the prefix exists".
+2. **Data Explorer has no gentle state for a missing database.** It shows an error
+   (`features/data-explorer/SourcePicker.tsx`) where Query shows "setting up". The defensive empty
+   state that §2 item 7 and §8 rely on for a user who signs in before the provisioner reaches them
+   covers Query's `DatabaseNode.tsx` only.
+3. **One per-user Access Grant is owed in either form.** *The two passes* says the prefix grant is
+   owed only "if Phase 0 chooses the literal per-user form". §3.9 settles that the query-results
+   location needs a literal per-user grant even under the narrowed form.
+4. **Nothing grants the user's own Identity Center principal on their personal database.**
+   `provision_user` grants the portal role only. Under §3.7's default deny, if a personal-database
+   query runs as the propagated identity, it needs a Lake Formation grant to that user. Neither pass
+   issues one, and §3.10's "which this app already issues" refers to the role's grant. Phase 0
+   decides whether personal-database queries run as the role or as the user. If as the user, the
+   grant belongs in the identity-shaped pass.
+
 #### What must be true
 
 > **Read every boundary claim below as CONDITIONAL, because three review frames each found one that
@@ -1853,7 +1913,10 @@ what a re-run does with a name that has disappeared from it; whether the identit
 second mode of this function or a separate verb; **which door the list arrives through — its own
 fenced reader, on SPEC-217's model, or an existing one** (item 11); **where the username /
 shared-space name collision is actually fenced**, since item 3's refusal detects it rather than
-preventing it and no fence exists today; and who owns de-provisioning.
+preventing it and no fence exists today; **whether a personal-database query runs as the portal role
+or as the user's propagated identity**, because only the second needs a per-user Lake Formation
+grant that neither pass issues today (*The bare minimum per user*, finding 4); and who owns
+de-provisioning.
 
 > **Superseded in part 2026-11-17 (SPEC-248):** "no fence exists today" no longer holds in the
 > current account. The space create refuses a name a pool user holds and writes no slot before
@@ -4501,6 +4564,11 @@ The exchange's split, checked 2026-11-15 (§3.5, §4.7):
 recorded *in place* in the section it belongs to, which is where a reader should meet it — this list
 exists so the chronology is recoverable, not so anyone works from it.
 
+- **2026-12-02 — §3.12 gains *The bare minimum per user*.** It is the per-user contract a process
+  creating users ahead of time has to meet, checked against the code rather than taken from the prose.
+  It found four gaps, recorded there: a second browser-side marker writer, Data Explorer's missing
+  gentle state, a per-user Access Grant owed in either form, and no Lake Formation grant to the
+  user's own principal (added to *What Phase 0 must answer*).
 - **2026-11-17 — client-environment work leaves `docs/specs/`, and five Draft specs fold in here.**
   Andrew's rule: work meant for after the move into the client environment gets no spec. SPEC-265 to
   SPEC-269 are cancelled and their design is now in this plan: **§6.1** *The bridge pool as designed*
