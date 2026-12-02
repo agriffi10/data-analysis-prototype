@@ -78,7 +78,7 @@ upload were deleted through the portal.
 
 The bar's state beside the **Still running** banner, and the Data Explorer's half of the same check;
 the presigned **download** half of the receipt premise; the help guides across a deploy; SPEC-192's
-two-deployment window.
+two-deployment window; SPEC-202's genuinely expired token.
 
 ---
 
