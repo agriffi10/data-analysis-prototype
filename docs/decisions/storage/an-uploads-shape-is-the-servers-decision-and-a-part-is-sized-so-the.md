@@ -22,7 +22,7 @@ settling it.** SPEC-198 accepted, unmeasured, that S3 evaluates a presigned expi
 *receipt*. A part minted immediately before it is sent and sized to finish in *half* its window is
 sound either way. ~~The premise stays owed, because it still governs a presigned **download**.~~
 The premise was measured on 2026-12-02 and holds for both: a single `PUT` and a presigned `GET`
-each ran well past their URL's expiry and completed, while a URL first used after expiry was
+each ran past their URL's expiry and completed, while a `GET` URL first used after expiry was
 refused (`docs/testing/sessions.md`, 2026-12-02).
 
 **Where the design would fail silently, and what holds each one.** A part that cannot be placed by
@@ -58,7 +58,7 @@ arbitrary-precision and float conversion turns an expected refusal into a 500 ca
 
 ### 2026-12-02
 
-- **Changed:** the receipt premise was measured live, both ways; the claim above is rewritten from "owed" to measured.
+- **Changed:** the receipt premise was measured live, for an upload and a download; the claim above is rewritten from "owed" to measured.
 
 ### 2026-08-29
 
