@@ -10,6 +10,36 @@ from a user's.
 
 ---
 
+## Live-check session — 2026-12-02, afternoon (the owed rows a read-only CLI can reach)
+
+**Instruments.** The AWS CLI as the laptop's IAM user `tofu-deploy-user`, read-only calls only, from
+16:46Z; `curl`; a Python scan over downloaded log objects that returned counts and lengths, never
+values. No browser: the web tier was switched off at 16:31Z, after the morning sitting.
+
+- **`glue:GetDatabase` under a Lake Formation denial.** The caller is not among the six Lake
+  Formation admins, and `get-databases` listed nothing. `get-database` on `agriffith`,
+  `shared_dwb_team` and `remint1129_a` each answered `AccessDeniedException`, *Insufficient Lake
+  Formation permission(s): Required Describe on <name>*; on `owed_sweep_no_such_db_20261202`,
+  `EntityNotFoundException`. The backfill catches only the second.
+- **The stack scrub, on refusals already logged.** `logs/service=api/` for 2026-08-27 (151 records),
+  2026-09-21 (5,139) and 2026-09-22 (3,860). Control: `verification_failed` four times on 08-27 and
+  twice on 09-21, both at 22:46:22Z, the real token with one signature character changed. The scan:
+  no `eyJ` segment of 8 or more characters and no base64url run of 300 or more, in any of the three;
+  on a planted line holding a real-shaped RS256 header and 342-character signature it found one and
+  342.
+- **A presigned `GET` outliving its URL.** `logs/service=observability/year=2026/month=08/day=15/data.jsonl`
+  (17,515,264 B), presigned for 60 s and fetched at 100 KB/s: all 17,515,264 bytes, HTTP 200, in
+  171 s. Control: a 2 s URL requested 5 s after minting answered 403, and a fresh one's first 100
+  bytes 206.
+- **The converter's throughput row** closed on its already-recorded reading (2026-09-10, the
+  second sitting): nothing was run for it.
+
+**Not runnable today, read first:** the log-sweep tick (the queue's busiest ten minutes since
+2026-11-29 carried 733 messages, under the row's 3,000) and the archive plane's cold start (no
+archive has run since 2026-09-29).
+
+---
+
 ## Live-check session — 2026-12-02 (the owed rows one signed-in session can reach)
 
 **What was under test.** `92dc67ee0` (#1061), served after this session switched the tier on inside
