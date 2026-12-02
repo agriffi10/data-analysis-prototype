@@ -33,11 +33,17 @@ out. `identity.py` therefore exposes **one accessor returning the client and the
 it**.
 
 **The expiry is evaluated when S3 RECEIVES the request, not when the transfer completes.** That is
-the premise the whole single-`PUT` design rests on, it is read from AWS's documentation rather than
-measured, and it is recorded as **owed** — if it were false, every large upload would fail at the
-tail with an opaque 403 after the user had waited.
+the premise the whole single-`PUT` design rests on — if it were false, every large upload would fail
+at the tail with an opaque 403 after the user had waited. ~~It is read from AWS's documentation
+rather than measured, and it is recorded as **owed**.~~ Measured on 2026-12-02: a `PUT` and a `GET`
+each outlived their URL and completed, and a URL first used after expiry was refused
+(`docs/testing/sessions.md`, 2026-12-02).
 
 ## History
+
+### 2026-12-02
+
+- **Changed:** the receipt premise was measured live, both ways; the claim above is rewritten from "owed" to measured.
 
 ### 2026-08-29
 
