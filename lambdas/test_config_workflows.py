@@ -23,7 +23,7 @@ Attributes:
     control for the sweep below.
   README: The workflow directory's setup guide, whose Step 3 table documents every variable.
   VARIABLES: The root Terraform variable declarations, the source of the name defaults.
-  TOFU_RUN: A `run` script invoking a plan or an apply, global options such as `-chdir` allowed
+  TOFU_RUN: A `run` script invoking a plan, an apply or a destroy, global options such as `-chdir` allowed
     before the subcommand — the steps where Terraform reads its inputs from the environment.
   GUARD_LINE: The whole first line of such a step: the TF_VAR guard, run before `tofu`.
   NAME_KEYS: The environment keys workflows build resource names from, mapped to the Terraform
@@ -67,7 +67,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RESOLVE_STEP = "- name: Resolve the configuration from Terraform state"
 README = WORKFLOWS / "README.md"
 VARIABLES = ROOT / "infra" / "variables.tf"
-TOFU_RUN = re.compile(r"\btofu\s+(?:-\S+\s+)*(plan|apply)\b")
+TOFU_RUN = re.compile(r"\btofu\s+(?:-\S+\s+)*(plan|apply|destroy)\b")
 GUARD_LINE = re.compile(r"python3 (?:\S+/)?\.github/scripts/tf_var_guard\.py")
 LOCK_OFF_VALUES = frozenset({"0", "f", "F", "false", "FALSE", "False"})
 LOCK_FLAG = re.compile(r"(?<![\w-])--?lock(?:-timeout)?(?![\w-])")
@@ -307,7 +307,7 @@ def _reads(path: pathlib.Path) -> set[str]:
 
 
 def _terraform_steps() -> list[tuple[str, dict, str | None, bool]]:
-    """Every workflow step that runs a plan or an apply, refusing a population missing either.
+    """Every workflow step that runs a plan, an apply or a destroy, refusing a population missing one.
 
     Args:
       None.
@@ -318,7 +318,7 @@ def _terraform_steps() -> list[tuple[str, dict, str | None, bool]]:
       the step or its job continues on error.
 
     Raises:
-      AssertionError: If no step plans or no step applies, which would make every assertion
+      AssertionError: If no step plans, applies or destroys, which would make every assertion
         over these steps agree with nothing.
     """
     steps = []
@@ -338,7 +338,7 @@ def _terraform_steps() -> list[tuple[str, dict, str | None, bool]]:
                 if TOFU_RUN.search(step.get("run", ""))
             )
     kinds = {TOFU_RUN.search(step["run"]).group(1) for _, step, _, _ in steps}
-    assert kinds == {"plan", "apply"}, f"expected a plan step and an apply step, found {sorted(kinds)}"
+    assert kinds == {"plan", "apply", "destroy"}, f"expected a plan, an apply and a destroy step, found {sorted(kinds)}"
     return steps
 
 
@@ -543,7 +543,7 @@ def _tofu_commands(words: list[str]) -> tuple[list[list[str]], list[str]]:
         while subcommand < len(words) and words[subcommand].startswith("-"):
             subcommand += 1
         is_tofu = word == "tofu" or word.endswith("/tofu")
-        if is_tofu and subcommand < len(words) and words[subcommand] in ("plan", "apply"):
+        if is_tofu and subcommand < len(words) and words[subcommand] in ("plan", "apply", "destroy"):
             end = subcommand + 1
             while end < len(words) and not set(words[end]) <= SHELL_OPERATOR_CHARACTERS:
                 end += 1

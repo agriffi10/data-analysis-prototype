@@ -53,6 +53,21 @@ on:
         type: boolean
         default: false
         required: false
+      # What a dispatch does. `apply` is the recovery lever above. `registries` and `teardown` are
+      # the stack switch's two halves, infra/info/stack-switch.md: `registries` creates the two
+      # image registries a rebuild needs before anything can push to them, and `teardown`
+      # destroys everything but the deploy role, refusing unless STACK_ENABLED is already false.
+      action:
+        description: apply, registries (rebuild step one) or teardown (destroys the stack).
+        type: choice
+        options: [apply, registries, teardown]
+        default: apply
+        required: false
+      confirm:
+        description: For teardown only, the words `destroy dat-prod`.
+        type: string
+        default: ''
+        required: false
 
 env:
   # SPEC-139. Checkov over the RENDERED plan, which is the only way this repo's IAM
@@ -105,8 +120,11 @@ jobs:
   # fmt-check / validate / plan are PR-only checks. main does not re-run them —
   # it applies what the PR already planned. A manual workflow_dispatch skips them
   # too and goes straight to apply, same as a push.
+  # STACK_ENABLED is the whole stack's switch, infra/info/stack-switch.md. Exactly 'false' means
+  # torn down: a plan would show every resource as a create and the apply would rebuild it, so
+  # both skip, and so does every other workflow that reaches AWS. Unset reads as on.
   plan:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && vars.STACK_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -530,7 +548,7 @@ jobs:
         run: rm -f plan.json tfplan checkov-plan.json
 
   apply:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' || inputs.action == 'apply') && vars.STACK_ENABLED != 'false'
     runs-on: ubuntu-latest
     # 60, not 30. A job timeout cancels `tofu apply` mid-run WITH THE STATE LOCK HELD, which is
     # a lost apply and a lock to clear by hand. It was raised for the CloudFront teardown, which
@@ -714,3 +732,286 @@ jobs:
               exit 1
             fi
           done
+
+  # Rebuild step one, infra/info/stack-switch.md. After a teardown neither image registry exists,
+  # so neither image build has anywhere to push and the full apply would wait for a Lambda image
+  # that can never arrive. This creates the deploy role's grants and the two registries alone;
+  # `module.lambda_image` and `module.spa_image` depend on nothing but `module.base`, so the
+  # targets pull in nothing else.
+  registries:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'registries' && vars.STACK_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: '~1.8'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          retry-max-attempts: 3
+
+      - name: OpenTofu init
+        working-directory: infra
+        run: |
+          tofu init \
+            -backend-config="bucket=${{ secrets.TF_VAR_state_bucket }}" \
+            -backend-config="dynamodb_table=${{ secrets.TF_VAR_state_lock_table }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: Create the image registries
+        working-directory: infra
+        run: |
+          python3 ../.github/scripts/tf_var_guard.py
+          tofu apply -auto-approve -lock-timeout=10m -target=module.base -target=module.lambda_image -target=module.spa_image
+        env:
+          REPO_VARS: ${{ toJSON(vars) }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_github_repo: ${{ vars.TF_VAR_github_repo }}
+          TF_VAR_state_bucket: ${{ secrets.TF_VAR_state_bucket }}
+          TF_VAR_state_lock_table: ${{ secrets.TF_VAR_state_lock_table }}
+          TF_VAR_parent_domain: ${{ vars.TF_VAR_parent_domain }}
+          TF_VAR_route53_zone_id: ${{ vars.TF_VAR_route53_zone_id }}
+          TF_VAR_spa_subdomain: ${{ vars.TF_VAR_spa_subdomain || 'portal' }}
+          TF_VAR_api_subdomain: ${{ vars.TF_VAR_api_subdomain || 'api' }}
+          TF_VAR_spa_desired_count: ${{ vars.TF_VAR_spa_desired_count || '0' }}
+          TF_VAR_spa_image_tag: ${{ vars.TF_VAR_spa_image_tag || 'placeholder' }}
+          TF_VAR_web_tier_enabled: ${{ vars.TF_VAR_web_tier_enabled || 'true' }}
+          # Required and validated, never read: the targets create no function.
+          TF_VAR_lambda_image_tag: ${{ github.sha }}
+          TF_VAR_max_upload_bytes: ${{ vars.VITE_MAX_UPLOAD_BYTES || '5368709120' }}
+          TF_VAR_verification_principal_arns: ${{ vars.TF_VAR_verification_principal_arns || '[]' }}
+
+  # Destroys every resource except `module.base` — the deploy role, its grants and the GitHub OIDC
+  # provider, which a rebuild needs and which cost nothing. The state bucket, its lock table and the
+  # Route 53 zone were never in state. infra/info/stack-switch.md has what goes and the way back.
+  #
+  # Every step is safe to run again after a failure part-way: the protections are lifted only on
+  # the resources still in state (a targeted apply on a destroyed address would CREATE it, and its
+  # dependencies with it), the database sweep reads what is left, and the destroy targets what
+  # state still holds.
+  #
+  # The job's credentials last the role's one-hour maximum session, so they are fetched again just
+  # before the destroy: an apply that loses its credentials mid-run cannot write state or release
+  # the lock.
+  teardown:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'teardown'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Lifts every bucket, registry, workgroup, user pool and session table's refusal to be
+      # destroyed. A destroy uses the values last APPLIED, so the first tofu step applies it.
+      TF_VAR_destroy_protection: 'false'
+
+    steps:
+      # A refusing step rather than a job condition, so a teardown dispatched while the stack is
+      # still switched on fails red with the reason instead of skipping silently. The switch has
+      # to be off first, or the next merge to main would rebuild what this destroys.
+      - name: Refuse unless the stack is switched off and the teardown confirmed
+        env:
+          STACK_ENABLED: ${{ vars.STACK_ENABLED }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$STACK_ENABLED" != "false" ]; then
+            echo "::error title=Stack still on::set the STACK_ENABLED repository variable to false before a teardown, or the next merge to main rebuilds everything."
+            exit 1
+          fi
+          if [ "$CONFIRM" != "destroy dat-prod" ]; then
+            echo "::error title=Not confirmed::a teardown needs the confirm input to read exactly: destroy dat-prod"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: '~1.8'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          retry-max-attempts: 3
+
+      - name: OpenTofu init
+        working-directory: infra
+        run: |
+          tofu init \
+            -backend-config="bucket=${{ secrets.TF_VAR_state_bucket }}" \
+            -backend-config="dynamodb_table=${{ secrets.TF_VAR_state_lock_table }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      # `module.base` first: no other apply runs while the stack is off, so this is the only way a
+      # grant the destroy turns out to need reaches the role. Then the protections, on every
+      # resource of the five types that refuse a destroy, read from state rather than listed, so a
+      # second session table or a new bucket cannot be missed.
+      - name: Apply the deploy role and lift the destroy protections
+        working-directory: infra
+        run: |
+          python3 ../.github/scripts/tf_var_guard.py
+          tofu apply -auto-approve -lock-timeout=10m -target=module.base
+          PROTECTED=$(tofu state list | grep -E '(^|\.)(aws_s3_bucket|aws_ecr_repository|aws_athena_workgroup|aws_cognito_user_pool|aws_dynamodb_table)\.[^.]+$' || true)
+          if [ -z "$PROTECTED" ]; then
+            echo "::notice title=Nothing protected::no bucket, registry, workgroup, user pool or table is left in state."
+            exit 0
+          fi
+          while IFS= read -r address; do
+            echo "Lifting the destroy protection on ${address}"
+            tofu apply -auto-approve -lock-timeout=10m -target="$address"
+          done <<< "$PROTECTED"
+        env:
+          REPO_VARS: ${{ toJSON(vars) }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_github_repo: ${{ vars.TF_VAR_github_repo }}
+          TF_VAR_state_bucket: ${{ secrets.TF_VAR_state_bucket }}
+          TF_VAR_state_lock_table: ${{ secrets.TF_VAR_state_lock_table }}
+          TF_VAR_parent_domain: ${{ vars.TF_VAR_parent_domain }}
+          TF_VAR_route53_zone_id: ${{ vars.TF_VAR_route53_zone_id }}
+          TF_VAR_spa_subdomain: ${{ vars.TF_VAR_spa_subdomain || 'portal' }}
+          TF_VAR_api_subdomain: ${{ vars.TF_VAR_api_subdomain || 'api' }}
+          TF_VAR_spa_desired_count: ${{ vars.TF_VAR_spa_desired_count || '0' }}
+          TF_VAR_spa_image_tag: ${{ vars.TF_VAR_spa_image_tag || 'placeholder' }}
+          TF_VAR_web_tier_enabled: ${{ vars.TF_VAR_web_tier_enabled || 'true' }}
+          # Required and validated, never read: neither a targeted apply here nor a destroy
+          # creates a function.
+          TF_VAR_lambda_image_tag: ${{ github.sha }}
+          TF_VAR_max_upload_bytes: ${{ vars.VITE_MAX_UPLOAD_BYTES || '5368709120' }}
+          TF_VAR_verification_principal_arns: ${{ vars.TF_VAR_verification_principal_arns || '[]' }}
+
+      # The provisioning Lambdas create one Glue database per user and per shared space, outside
+      # Terraform, and tag each `portal-managed`. They go now, while the role is still a Lake
+      # Formation admin and the tag still exists to find them by; databases without the tag are
+      # not this stack's and are left alone. Admin status does not carry DROP on a database
+      # another role created, so the role grants itself DROP on each one and its tables first.
+      - name: Delete the portal's Glue databases
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if ! aws lakeformation get-lf-tag --tag-key portal-managed >/dev/null 2>&1; then
+            echo "::notice title=No tag::the portal-managed tag is gone, so no database is left to find by it."
+            exit 0
+          fi
+          DATABASES=$(aws lakeformation search-databases-by-lf-tags \
+            --expression TagKey=portal-managed,TagValues=true \
+            --query 'DatabaseList[].Database.Name' --output json | jq -r '.[]')
+          COUNT=0
+          while IFS= read -r db; do
+            [ -n "$db" ] || continue
+            aws lakeformation grant-permissions \
+              --principal "DataLakePrincipalIdentifier=${ROLE_ARN}" --permissions DROP \
+              --resource "$(jq -cn --arg d "$db" '{Database: {Name: $d}}')"
+            aws lakeformation grant-permissions \
+              --principal "DataLakePrincipalIdentifier=${ROLE_ARN}" --permissions DROP \
+              --resource "$(jq -cn --arg d "$db" '{Table: {DatabaseName: $d, TableWildcard: {}}}')"
+            aws glue delete-database --name "$db"
+            COUNT=$((COUNT + 1))
+          done <<< "$DATABASES"
+          echo "::notice title=Databases deleted::${COUNT} portal-managed Glue databases deleted."
+
+      # Destroying the data lake settings clears Lake Formation's admin list, and a destroy runs
+      # them early: `module.analytics` depends on `module.shared_spaces`, which depends on
+      # `module.shared_space_storage`, whose four location grants and registration are revoked
+      # after it. A revoke by a role that is no longer an admin is refused, and a re-run finds the
+      # settings already gone. So the settings leave state untouched, and the last step resets
+      # them.
+      - name: Keep the deploy role a Lake Formation admin through the destroy
+        working-directory: infra
+        run: |
+          set -euo pipefail
+          ADDRESS=module.analytics.aws_lakeformation_data_lake_settings.this
+          if tofu state list | grep -qxF "$ADDRESS"; then
+            tofu state rm -lock-timeout=10m "$ADDRESS"
+          fi
+
+      - name: Refresh AWS credentials before the destroy
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          retry-max-attempts: 3
+
+      # OpenTofu 1.8 has no -exclude, so the destroy targets every top-level address in state but
+      # `module.base`. Nothing in `module.base` depends on another module (its inputs are
+      # constructed strings), so destroying the targets' dependents never reaches it.
+      #
+      # One destroy per address, each written `-target="$address"`, because the lock-wait check in
+      # lambdas/test_config_workflows.py reads a literal flag with an expanded value and refuses an
+      # expanded list it cannot see into. A destroy takes the address's dependents with it, so an
+      # address an earlier pass already removed is skipped.
+      - name: Destroy everything but the deploy role
+        working-directory: infra
+        run: |
+          python3 ../.github/scripts/tf_var_guard.py
+          ADDRESSES=$(tofu state list \
+            | grep -vE '^data\.|^module\.base[.[]' \
+            | grep -oE '^(module\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)' \
+            | sort -u || true)
+          if [ -z "$ADDRESSES" ]; then
+            echo "::notice title=Nothing to destroy::state holds nothing but module.base."
+            exit 0
+          fi
+          while IFS= read -r address; do
+            if ! tofu state list | grep -qE "^${address//./\\.}([.[]|$)"; then
+              echo "${address} is already gone."
+              continue
+            fi
+            echo "Destroying ${address} and everything that depends on it"
+            tofu destroy -auto-approve -lock-timeout=10m -target="$address"
+          done <<< "$ADDRESSES"
+        env:
+          REPO_VARS: ${{ toJSON(vars) }}
+          TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+          TF_VAR_github_repo: ${{ vars.TF_VAR_github_repo }}
+          TF_VAR_state_bucket: ${{ secrets.TF_VAR_state_bucket }}
+          TF_VAR_state_lock_table: ${{ secrets.TF_VAR_state_lock_table }}
+          TF_VAR_parent_domain: ${{ vars.TF_VAR_parent_domain }}
+          TF_VAR_route53_zone_id: ${{ vars.TF_VAR_route53_zone_id }}
+          TF_VAR_spa_subdomain: ${{ vars.TF_VAR_spa_subdomain || 'portal' }}
+          TF_VAR_api_subdomain: ${{ vars.TF_VAR_api_subdomain || 'api' }}
+          TF_VAR_spa_desired_count: ${{ vars.TF_VAR_spa_desired_count || '0' }}
+          TF_VAR_spa_image_tag: ${{ vars.TF_VAR_spa_image_tag || 'placeholder' }}
+          TF_VAR_web_tier_enabled: ${{ vars.TF_VAR_web_tier_enabled || 'true' }}
+          TF_VAR_lambda_image_tag: ${{ github.sha }}
+          TF_VAR_max_upload_bytes: ${{ vars.VITE_MAX_UPLOAD_BYTES || '5368709120' }}
+          TF_VAR_verification_principal_arns: ${{ vars.TF_VAR_verification_principal_arns || '[]' }}
+
+      # The settings left state before the destroy, so Lake Formation still lists every role this
+      # stack had as an admin, most of them now deleted. This leaves the deploy role alone, with the
+      # empty defaults the stack configured; a rebuild's apply writes the full settings back.
+      - name: Reset the Lake Formation admins to the deploy role
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          aws lakeformation put-data-lake-settings --data-lake-settings "$(jq -cn --arg r "$ROLE_ARN" \
+            '{DataLakeAdmins: [{DataLakePrincipalIdentifier: $r}], CreateDatabaseDefaultPermissions: [], CreateTableDefaultPermissions: []}')"
+
+      - name: Prove only the deploy role is left
+        working-directory: infra
+        run: |
+          set -euo pipefail
+          LEFT=$(tofu state list | grep -vE '(^|\.)data\.|^module\.base[.[]' || true)
+          if [ -n "$LEFT" ]; then
+            echo "::error title=Resources remain::state still holds:"
+            echo "$LEFT"
+            exit 1
+          fi
+          echo "::notice title=Torn down::state holds nothing but module.base."

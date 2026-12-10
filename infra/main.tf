@@ -35,6 +35,9 @@ data "aws_availability_zones" "available" {
 }
 
 locals {
+  # Read once here so every module that refuses a destroy is lifted by the same value.
+  destroy_protection = var.destroy_protection == "true"
+
   user_space_bucket_name = var.user_space_bucket_name != "" ? var.user_space_bucket_name : "${var.project_name}-prod-user-space"
 
   # Portal role name computed once and shared like the bucket name: the data
@@ -469,6 +472,8 @@ module "base" {
 module "auth" {
   source = "./modules/auth"
 
+  destroy_protection = local.destroy_protection
+
   # The fleet's one container image, and the tag these functions are CREATED from. The tag
   # is ignored after creation — CI re-points every function on each deploy — so it is an
   # INPUT github.sha already knows rather than anything Terraform derives.
@@ -519,6 +524,8 @@ module "auth" {
 
 module "data" {
   source = "./modules/data"
+
+  destroy_protection = local.destroy_protection
 
   account_id             = data.aws_caller_identity.current.account_id
   project_name           = var.project_name
@@ -607,6 +614,8 @@ module "data" {
 module "lambda_artifacts" {
   source = "./modules/lambda-artifacts"
 
+  destroy_protection = local.destroy_protection
+
   bucket_name = local.lambda_artifacts_bucket_name
 
   # Same ordering as auth/data: the deploy role grants itself this bucket's
@@ -620,6 +629,8 @@ module "lambda_artifacts" {
 # the repository and its lifecycle bound and nothing else.
 module "lambda_image" {
   source = "./modules/lambda-image"
+
+  destroy_protection = local.destroy_protection
 
   project_name = var.project_name
   environment  = var.environment
@@ -637,6 +648,8 @@ module "lambda_image" {
 # the principal-tag key). Names are computed in locals above and passed in.
 module "analytics" {
   source = "./modules/analytics"
+
+  destroy_protection = local.destroy_protection
 
   # The load balancer's access-log prefix, decided at root: the module that points the balancer
   # at it reads the same value, and two literals could disagree with no symptom but logs that
@@ -744,6 +757,8 @@ module "observability" {
 # DEFINITIONS with no SELECT and no DATA_LOCATION_ACCESS anywhere in its grants.
 module "verification" {
   source = "./modules/verification"
+
+  destroy_protection = local.destroy_protection
 
   project_name = var.project_name
   environment  = var.environment
@@ -905,6 +920,8 @@ module "network" {
 module "session_store" {
   source = "./modules/session-store"
 
+  destroy_protection = local.destroy_protection
+
   account_id = data.aws_caller_identity.current.account_id
   aws_region = var.aws_region
   table_name = local.session_table_name
@@ -924,6 +941,8 @@ module "session_store" {
 module "dev_session_store" {
   source = "./modules/session-store"
 
+  destroy_protection = local.destroy_protection
+
   account_id = data.aws_caller_identity.current.account_id
   aws_region = var.aws_region
   table_name = local.dev_session_table_name
@@ -936,6 +955,8 @@ module "dev_session_store" {
 # Outside the switch: the tier can be off for months, and the registry keeps its images through it.
 module "spa_image" {
   source = "./modules/spa-image"
+
+  destroy_protection = local.destroy_protection
 
   project_name = var.project_name
   environment  = var.environment

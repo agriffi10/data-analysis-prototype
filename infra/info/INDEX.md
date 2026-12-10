@@ -60,6 +60,10 @@ two are most of what the stack costs, so `web_tier_enabled = false` removes both
 a Next.js app on a Node server and has no static fallback. How to switch it:
 [`web-tier.md`](web-tier.md).
 
+**The whole stack has a switch too.** `STACK_ENABLED=false` holds every AWS-reaching workflow off,
+and Deploy Infrastructure's `teardown` dispatch destroys everything but `module.base`; a rebuild
+starts empty. [`stack-switch.md`](stack-switch.md).
+
 ## Control planes
 
 Each is a FIFO queue → EventBridge Pipe → Step Function → verb Lambdas, with **its own DLQ**, built by
@@ -137,6 +141,7 @@ Plus the Lambda artifacts bucket (`lambda-artifacts`) and the CloudTrail bucket 
 - [`lambdas/info/INDEX.md`](../../lambdas/info/INDEX.md) — every function, grouped by control plane
 - [`deploy-role-iam.md`](deploy-role-iam.md) — the trap list for adding a new AWS resource type
 - [`web-tier.md`](web-tier.md) — switching the web tier off and back on
+- [`stack-switch.md`](stack-switch.md) — tearing the whole stack down and building it again
 - `docs/architecture.md` → *Infrastructure and delivery* — how this fits the running system
 - [`docs/decisions/index.yaml`](../../docs/decisions/index.yaml) — the fences of the reasoning register, one directory per area
 - [`../bootstrap/README.md`](../bootstrap/README.md) — remote-state bootstrap

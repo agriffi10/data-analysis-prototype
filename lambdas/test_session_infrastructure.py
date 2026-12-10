@@ -325,7 +325,7 @@ def test_the_table_is_under_its_own_key_with_rotation_and_no_backup() -> None:
     assert re.search(r"point_in_time_recovery\s*\{\s*enabled\s*=\s*false", table), (
         "a backup would keep refresh tokens past their sessions"
     )
-    assert _argument(table, "deletion_protection_enabled") == "true"
+    assert _argument(table, "deletion_protection_enabled") == "var.destroy_protection"
 
 
 def test_the_deployed_key_names_exactly_the_deploy_role_and_the_task_role() -> None:

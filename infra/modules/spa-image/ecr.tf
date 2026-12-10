@@ -9,6 +9,7 @@
 resource "aws_ecr_repository" "spa" {
   name                 = local.image_name
   image_tag_mutability = "IMMUTABLE"
+  force_delete         = !var.destroy_protection
 
   image_scanning_configuration {
     scan_on_push = true

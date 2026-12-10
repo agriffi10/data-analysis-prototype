@@ -42,7 +42,7 @@ resource "aws_dynamodb_table" "sessions" {
   name                        = var.table_name
   billing_mode                = "PAY_PER_REQUEST"
   hash_key                    = "pk"
-  deletion_protection_enabled = true
+  deletion_protection_enabled = var.destroy_protection
 
   attribute {
     name = "pk"

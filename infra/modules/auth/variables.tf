@@ -100,3 +100,9 @@ variable "dev_session_environment" {
     error_message = "dev_session_environment may not name the client; the module adds the dev client's own id and secret."
   }
 }
+
+variable "destroy_protection" {
+  description = "Whether this module's resources refuse a destroy while they hold anything. The root passes false only during a teardown; infra/info/stack-switch.md."
+  type        = bool
+  default     = true
+}

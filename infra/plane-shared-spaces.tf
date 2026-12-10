@@ -106,6 +106,8 @@ module "shared_spaces" {
 module "shared_space_storage" {
   source = "./modules/shared-space-storage"
 
+  destroy_protection = local.destroy_protection
+
   project_name             = var.project_name
   environment              = var.environment
   aws_region               = var.aws_region

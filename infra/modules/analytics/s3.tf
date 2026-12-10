@@ -5,7 +5,8 @@
 # OutputLocation. README.md.
 
 resource "aws_s3_bucket" "athena_admin" {
-  bucket = var.athena_admin_bucket_name
+  bucket        = var.athena_admin_bucket_name
+  force_destroy = !var.destroy_protection
 
   depends_on = [time_sleep.wait_for_deploy_policy]
 }

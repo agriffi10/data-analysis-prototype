@@ -114,3 +114,9 @@ variable "spa_origin" {
   type        = string
   default     = ""
 }
+
+variable "destroy_protection" {
+  description = "Whether this module's resources refuse a destroy while they hold anything. The root passes false only during a teardown; infra/info/stack-switch.md."
+  type        = bool
+  default     = true
+}

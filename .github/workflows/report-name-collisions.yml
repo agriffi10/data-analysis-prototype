@@ -28,6 +28,8 @@ env:
 
 jobs:
   report:
+    # Skipped while the whole stack is torn down: infra/info/stack-switch.md.
+    if: vars.STACK_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

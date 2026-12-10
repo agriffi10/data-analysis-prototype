@@ -14,7 +14,8 @@ resource "time_sleep" "wait_for_deploy_policy" {
 }
 
 resource "aws_athena_workgroup" "portal" {
-  name = var.workgroup_name
+  name          = var.workgroup_name
+  force_destroy = !var.destroy_protection
 
   configuration {
     # OFF ON PURPOSE — the client supplies a per-user OutputLocation per query, and IAM is the
