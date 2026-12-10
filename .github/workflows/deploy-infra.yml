@@ -983,6 +983,30 @@ jobs:
             tofu state rm -lock-timeout=10m "$address"
           done <<< "$DETACH"
 
+      # An event-source mapping that a failed earlier pass already deleted is still in state, and
+      # the destroy calls its delete without refreshing it. AWS authorizes a delete of a missing
+      # mapping against "*", outside the lambda:FunctionArn condition the deploy role's grant
+      # carries, so it is refused. A mapping AWS reports not found leaves state here instead; any
+      # other answer stops the job.
+      - name: Forget event-source mappings that are already gone
+        working-directory: infra
+        run: |
+          set -euo pipefail
+          STATE=$(tofu state list)
+          MAPPINGS=$(grep -E '(^|\.)aws_lambda_event_source_mapping\.' <<< "$STATE" || true)
+          while IFS= read -r address; do
+            [ -n "$address" ] || continue
+            SHOWN=$(tofu state show -no-color "$address")
+            UUID=$(sed -nE 's/^ *uuid *= *"([^"]+)".*/\1/p' <<< "$SHOWN")
+            [ -n "$UUID" ] || { echo "::error title=No mapping id::${address}"; exit 1; }
+            if aws lambda get-event-source-mapping --uuid "$UUID" >/dev/null 2>mapping-error.log; then
+              continue
+            fi
+            grep -q ResourceNotFoundException mapping-error.log || { cat mapping-error.log >&2; exit 1; }
+            echo "Removing ${address} from state: mapping ${UUID} is already gone"
+            tofu state rm -lock-timeout=10m "$address"
+          done <<< "$MAPPINGS"
+
       - name: Refresh AWS credentials before the destroy
         uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -997,14 +1021,6 @@ jobs:
       # target that survives its own destroy stops the loop rather than spinning on it. Written
       # `-target="$NEXT"` because the lock-wait check in lambdas/test_config_workflows.py reads a
       # literal flag with an expanded value and refuses an expanded list it cannot see into.
-      #
-      # Each target is refreshed before its destroy, because the destroy did not refresh a resource
-      # a failed earlier pass had already deleted: it called the delete on it, and AWS refuses a
-      # delete of something gone in ways the provider does not read as "already gone" (a mapping's
-      # delete is then authorized on "*", outside its function condition). A refresh drops it. The
-      # refresh is best-effort: once part of the stack is gone a refresh-only plan can fail on a
-      # for_each keyed by a destroyed resource's attributes, which the destroy itself never
-      # evaluates, so a failed refresh warns and the destroy still runs and still stops the loop.
       - name: Destroy everything but the deploy role
         working-directory: infra
         run: |
@@ -1021,9 +1037,6 @@ jobs:
               exit 1
             fi
             echo "Destroying ${NEXT} and everything that depends on it"
-            if ! tofu apply -refresh-only -auto-approve -lock-timeout=10m -target="$NEXT"; then
-              echo "::warning title=Refresh skipped::${NEXT} could not be refreshed, so it is destroyed as state records it."
-            fi
             tofu destroy -auto-approve -lock-timeout=10m -target="$NEXT"
             PREVIOUS="$NEXT"
           done

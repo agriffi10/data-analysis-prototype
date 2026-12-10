@@ -426,14 +426,16 @@ case "$1" in
     if [ "$2" = list ]; then
       [ -z "${FAKE_FAIL_LIST:-}" ] || exit 1
       cat "$FAKE_STATE"
+    elif [ "$2" = show ]; then
+      case "${@: -1}" in
+        *notifications*) echo '  uuid = "gone-1"' ;;
+        *) echo '  uuid = "live-1"' ;;
+      esac
     else
       address="${@: -1}"
       grep -vxF -- "$address" "$FAKE_STATE" > "$FAKE_STATE.new" || true
       mv "$FAKE_STATE.new" "$FAKE_STATE"
     fi
-    ;;
-  apply)
-    if [ "$2" = -refresh-only ] && [ -n "${FAKE_FAIL_REFRESH:-}" ]; then exit 1; fi
     ;;
   destroy)
     [ -z "${FAKE_STUCK:-}" ] || exit 0
@@ -455,6 +457,10 @@ case "$1 $2" in
     echo '[{"Name": "alice", "CreateTime": "2026-07-01T10:00:00-04:00"},
            {"Name": "payments", "CreateTime": "2025-01-01T00:00:00+00:00"},
            {"Name": "sales", "CreateTime": "2026-08-01T00:00:00+00:00", "Parameters": {"dataquarry.shared-space": "sales"}}]' ;;
+  "lambda get-event-source-mapping")
+    if [ "$4" = gone-1 ]; then echo "An error occurred (ResourceNotFoundException)" >&2; exit 254; fi
+    if [ "$4" = denied-1 ]; then echo "An error occurred (AccessDeniedException)" >&2; exit 254; fi
+    ;;
   "cognito-idp describe-user-pool") echo "2026-06-11T15:18:16.123000-04:00" ;;
 esac
 """
@@ -653,7 +659,7 @@ def test_everything_the_destroy_depends_on_runs_before_it() -> None:
     """
     names = [s.get("name", "") for s in _documents()["deploy-infra.yml"]["jobs"]["teardown"]["steps"]]
     destroy = next(i for i, n in enumerate(names) if n.startswith("Destroy everything"))
-    for before in ("Apply the deploy role", "Delete the portal's Glue", "Take the Lake Formation"):
+    for before in ("Apply the deploy role", "Delete the portal's Glue", "Take the Lake Formation", "Forget event-source"):
         assert next(i for i, n in enumerate(names) if n.startswith(before)) < destroy, before
     assert names[destroy - 1].startswith("Refresh AWS credentials")
 
@@ -698,8 +704,8 @@ def test_a_tagged_database_missing_from_the_listing_stops_the_sweep(tmp_path: pa
     assert "delete-database" not in log and "grant-permissions" not in log
 
 
-def test_every_destroy_is_preceded_by_a_refresh_of_its_target(tmp_path: pathlib.Path) -> None:
-    """A rerun after a partial destroy must drop what is already gone before deleting the rest.
+def test_only_a_mapping_aws_reports_gone_leaves_state(tmp_path: pathlib.Path) -> None:
+    """The deleted mapping leaves state; a live one stays for the destroy to delete.
 
     Args:
       tmp_path: A scratch directory.
@@ -708,32 +714,9 @@ def test_every_destroy_is_preceded_by_a_refresh_of_its_target(tmp_path: pathlib.
       None.
 
     Raises:
-      AssertionError: If any destroy is not immediately preceded by a refresh-only apply of the
-        same target.
+      AssertionError: If the gone mapping stays, or the live one is removed.
     """
-    result, _, log = _run_step(tmp_path, "Destroy everything", HARNESS_STATE)
+    state = "module.notifications.aws_lambda_event_source_mapping.this\nmodule.feedback.aws_lambda_event_source_mapping.this\n"
+    result, remaining, _ = _run_step(tmp_path, "Forget event-source", state)
     assert result.returncode == 0, result.stdout + result.stderr
-    lines = [line for line in log.splitlines() if line.startswith(("apply", "destroy"))]
-    destroys = [i for i, line in enumerate(lines) if line.startswith("destroy")]
-    assert destroys
-    for i in destroys:
-        target = lines[i].split("-target=")[-1]
-        assert i > 0 and lines[i - 1].startswith("apply -refresh-only") and lines[i - 1].endswith(f"-target={target}")
-
-
-def test_a_refresh_that_fails_warns_and_the_destroy_still_runs(tmp_path: pathlib.Path) -> None:
-    """A half-destroyed config can fail a refresh-only plan that the destroy would not, so it warns.
-
-    Args:
-      tmp_path: A scratch directory.
-
-    Returns:
-      None.
-
-    Raises:
-      AssertionError: If a failed refresh stops the drain or goes unreported.
-    """
-    result, _, log = _run_step(tmp_path, "Destroy everything", HARNESS_STATE, FAKE_FAIL_REFRESH="1")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "title=Refresh skipped::" in result.stdout
-    assert sum(line.startswith("destroy") for line in log.splitlines()) == 5
+    assert remaining.split() == ["module.feedback.aws_lambda_event_source_mapping.this"]
