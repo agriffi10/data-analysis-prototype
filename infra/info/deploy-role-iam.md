@@ -229,10 +229,20 @@ by finding nothing when the endpoint changes shape.
 condition key, which is how the two event-source-mapping grants are written. `lambda:FunctionArn`
 pins the mapping to one function-name pattern — and, since a mapping is always in its function's
 region, pins the region too, which is the only other thing an `event-source-mapping:*` pattern could
-have added. That is why those three keep the wildcard: their sole resource type is the one the
+have added. That is why Create, Update and Delete keep the wildcard: their sole resource type is the one the
 condition already covers, so an ARN pattern would be ceremony. **Splitting the statement is not
 impossible** — built and measured, it costs a couple of hundred characters against roughly 3,600 of
 remaining budget — it just buys nothing.
+
+**A condition key an action supplies only while its resource exists denies the destroy.** The first
+teardown deleted the notifications mapping and was then refused `lambda:GetEventSourceMapping` "on
+resource: *": the provider's wait after a delete reads a mapping that is already gone, and AWS
+authorizes that read with no function in the request, so the `lambda:FunctionArn` condition could
+not match. Simulate agrees: `allowed` with the function's ARN as context, `implicitDeny` without
+it. Every apply had passed for months, because nothing had ever destroyed a mapping. `Get` now sits
+on the unconditioned list statement, in `NON_SCOPABLE`; Create, Update and Delete keep the
+condition, since each is called while the mapping or its function exists. Before conditioning a
+read, ask whether the provider reads the resource after deleting it.
 
 The exemption is per **action**, never per statement, and the suite enforces that: an action is
 excused only where a key the statement actually tests is recorded in `CONDITION_NARROWED_ACTIONS` as

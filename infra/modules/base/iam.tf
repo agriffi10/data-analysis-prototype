@@ -216,12 +216,14 @@ resource "time_sleep" "wait_for_plane_grants" {
   }
 }
 
-# Notifications. Get/Update/Delete EventSourceMapping are resource-scopable, to an
-# event-source-mapping ARN whose UUID does not exist at write time; Create is not. All four are
+# Notifications. Update/Delete EventSourceMapping are resource-scopable, to an
+# event-source-mapping ARN whose UUID does not exist at write time; Create is not. All three are
 # condition-scopable on lambda:FunctionArn, which pins the function and with it the region — the
 # whole of what that ARN pattern could add — so the statement narrows by condition instead.
 # ListEventSourceMappings genuinely cannot be narrowed either way, having no resource types and
 # no condition keys, so it keeps a bare "*"; conditioning it would deny the call outright.
+# GetEventSourceMapping sits beside it: reading a mapping already deleted is authorized against
+# "*" with no function in the request, so the condition denied the wait after every destroy.
 # README.md.
 resource "aws_iam_policy" "deploy_notifications" {
   name        = "${var.project_name}-deploy-notifications"
