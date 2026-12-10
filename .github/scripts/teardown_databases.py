@@ -5,7 +5,10 @@ The tag alone does not prove the stack created a database: post-confirmation tag
 has the new user's name, and it treats an existing one as its own, so a sign-up named after another
 team's database would tag it too. A database counts as the stack's only when the stack demonstrably
 made it — a shared space carries a marker naming itself, and a user's database cannot be older than
-the user pool whose sign-ups create them. Anything else is skipped and named, never deleted.
+the user pool whose sign-ups create them. Anything else is skipped and named, never deleted. This is
+evidence rather than proof: a database made later by someone else and adopted would pass, and the
+marker can be written by anyone who can update a database. In an account whose only Lake Formation
+admins are this stack's roles, that is accepted.
 
 Usage:
     teardown_databases.py TAGGED_JSON DATABASES_JSON POOL_CREATED
@@ -58,6 +61,9 @@ def decide(tagged: list[str], databases: list[dict], pool_created: str) -> list[
 
     Raises:
         ValueError: On a timestamp that does not parse.
+        LookupError: If a tagged name is missing from the listing. The listing is then incomplete,
+            and the destroy deletes the tag that is the only way to find the database again, so
+            this stops the sweep rather than skipping it.
     """
     since = _when(pool_created)
     by_name = {database["Name"]: database for database in databases}
@@ -65,10 +71,12 @@ def decide(tagged: list[str], databases: list[dict], pool_created: str) -> list[
     for name in tagged:
         database = by_name.get(name)
         if database is None:
-            verdicts.append(("skip", name, "not in the catalog listing"))
-        elif (database.get("Parameters") or {}).get(SHARED_SPACE_MARKER) == name:
+            raise LookupError(f"{name} carries the tag but is not in the catalog listing")
+        if (database.get("Parameters") or {}).get(SHARED_SPACE_MARKER) == name:
             verdicts.append(("delete", name, "a shared space's database"))
-        elif "CreateTime" in database and _when(database["CreateTime"]) >= since:
+        elif "CreateTime" not in database:
+            verdicts.append(("skip", name, "the catalog gives no creation time"))
+        elif _when(database["CreateTime"]) >= since:
             verdicts.append(("delete", name, "created after the user pool"))
         else:
             verdicts.append(("skip", name, "older than the user pool, so not created by a sign-up"))
@@ -82,7 +90,8 @@ def main(argv: list[str]) -> int:
         argv: The command line.
 
     Returns:
-        The exit status: 0 with verdicts printed, 2 on a usage or input error.
+        The exit status: 0 with verdicts printed, 2 on a usage or input error, 3 when a tagged
+        database is missing from the listing.
 
     Raises:
         None.
@@ -99,6 +108,9 @@ def main(argv: list[str]) -> int:
     except (ValueError, KeyError, TypeError) as error:
         print(f"teardown_databases: {error}", file=sys.stderr)
         return 2
+    except LookupError as error:
+        print(f"teardown_databases: {error}", file=sys.stderr)
+        return 3
     for verdict, name, reason in verdicts:
         print(f"{verdict} {name} {reason}" if verdict == "skip" else f"{verdict} {name}")
     return 0

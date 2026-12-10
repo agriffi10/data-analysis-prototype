@@ -448,6 +448,7 @@ case "$1 $2" in
   "lakeformation get-lf-tag") exit 0 ;;
   "lakeformation search-databases-by-lf-tags") echo '["alice", "payments", "sales"]' ;;
   "glue get-databases")
+    if [ -n "${FAKE_CATALOG:-}" ]; then echo "$FAKE_CATALOG"; exit 0; fi
     echo '[{"Name": "alice", "CreateTime": "2026-07-01T10:00:00-04:00"},
            {"Name": "payments", "CreateTime": "2025-01-01T00:00:00+00:00"},
            {"Name": "sales", "CreateTime": "2026-08-01T00:00:00+00:00", "Parameters": {"dataquarry.shared-space": "sales"}}]' ;;
@@ -673,3 +674,22 @@ def test_the_sweep_deletes_only_the_databases_the_stack_made(tmp_path: pathlib.P
     assert deleted == ["alice", "sales"]
     assert "title=Database kept::payments:" in result.stdout
     assert "skip payments" in (tmp_path / "summary").read_text()
+
+
+def test_a_tagged_database_missing_from_the_listing_stops_the_sweep(tmp_path: pathlib.Path) -> None:
+    """An incomplete listing would orphan databases the destroy can no longer find, so it is red.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If the step goes green or deletes anything.
+    """
+    result, _, log = _run_step(
+        tmp_path, "Delete the portal's Glue", "", FAKE_CATALOG='[{"Name": "alice", "CreateTime": "2026-07-01T10:00:00+00:00"}]'
+    )
+    assert result.returncode != 0 and "payments carries the tag but is not in the catalog listing" in result.stderr
+    assert "delete-database" not in log and "grant-permissions" not in log

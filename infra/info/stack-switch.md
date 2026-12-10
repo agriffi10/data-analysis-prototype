@@ -29,7 +29,7 @@ rebuild recreates the roles under the same names, so a grant narrowed in code be
 would be widened again by the old one: revoke the old ones first (`aws lakeformation
 list-permissions`, then revoke each exactly as listed) if a rebuild narrows any.
 
-**A tagged Glue database is deleted only if the stack provably made it**: a shared space's database
+**A tagged Glue database is deleted only on evidence the stack made it**: a shared space's database
 carries a marker naming itself, and a user's cannot be older than the user pool. Any other tagged
 database is kept and named in the job summary, because post-confirmation tags whatever database has
 a new user's name.

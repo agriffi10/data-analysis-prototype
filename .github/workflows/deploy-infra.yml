@@ -909,7 +909,8 @@ jobs:
       # Formation admin and the tag still exists to find them by. The tag alone is not proof the
       # stack made a database, because post-confirmation tags whatever database has the new user's
       # name; .github/scripts/teardown_databases.py deletes only a shared space's marked database or
-      # one younger than the user pool, and names every other one in the job summary. Admin status
+      # one younger than the user pool, names every other one in the job summary, and stops the step
+      # if a tagged database is missing from the listing, which means the listing was incomplete. Admin status
       # does not carry DROP on a database another role created, so the role grants itself DROP on
       # each one and its tables first.
       #
@@ -938,7 +939,7 @@ jobs:
             --query 'UserPool.CreationDate' --output text)
           VERDICTS=$(python3 ../.github/scripts/teardown_databases.py "$TAGGED" "$CATALOG" "$POOL_CREATED")
           {
-            echo "### Glue databases"
+            echo "### Glue databases: the plan (a red step stopped part-way through it)"
             echo
             echo '```'
             echo "$VERDICTS"

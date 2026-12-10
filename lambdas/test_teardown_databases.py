@@ -56,8 +56,8 @@ def test_a_database_older_than_the_pool_is_kept_even_with_the_tag() -> None:
     assert [(v, n) for v, n, _ in verdicts] == [("delete", "alice"), ("skip", "payments")]
 
 
-def test_a_shared_space_is_known_by_its_marker_and_a_missing_one_is_skipped() -> None:
-    """The marker proves a shared space's database whatever its age; an unlisted name is never deleted.
+def test_a_shared_space_is_known_by_its_marker_and_an_unlisted_name_stops_the_sweep() -> None:
+    """The marker marks a shared space's database whatever its age; an unlisted name is a bad read.
 
     Args:
       None.
@@ -68,11 +68,10 @@ def test_a_shared_space_is_known_by_its_marker_and_a_missing_one_is_skipped() ->
     Raises:
       AssertionError: If either verdict differs.
     """
-    verdicts = _decide(
-        ["sales", "ghost"],
-        [{"Name": "sales", "CreateTime": "2024-01-01T00:00:00+00:00", "Parameters": {"dataquarry.shared-space": "sales"}}],
-    )
-    assert [(v, n) for v, n, _ in verdicts] == [("delete", "sales"), ("skip", "ghost")]
+    sales = {"Name": "sales", "CreateTime": "2024-01-01T00:00:00+00:00", "Parameters": {"dataquarry.shared-space": "sales"}}
+    assert [(v, n) for v, n, _ in _decide(["sales"], [sales])] == [("delete", "sales")]
+    with pytest.raises(LookupError, match="ghost carries the tag but is not in the catalog listing"):
+        _decide(["sales", "ghost"], [sales])
 
 
 @pytest.mark.parametrize(
