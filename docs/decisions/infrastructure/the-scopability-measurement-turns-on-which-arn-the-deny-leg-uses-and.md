@@ -69,3 +69,10 @@ Actions with no resource type sit alone in a wildcard. A simulate matches patter
 ### 2026-09-07
 
 - **Settled:** entered the register.
+
+**A third forced wildcard, found at the first teardown (2026-12-10).** `lambda:GetEventSourceMapping`
+has a resource type, yet the provider's read of a mapping it has just deleted is authorized against
+`"*"` with no function in the request, so neither an ARN nor the `lambda:FunctionArn` condition can
+admit it. It sits in `NON_SCOPABLE` with that evidence, which makes the set "no resource type, or
+measured as authorized on `*`"; the dead-grant rule would wrongly call a scoped `Get` dead, and no
+template holds one. `infra/info/deploy-role-iam.md` has the trap.

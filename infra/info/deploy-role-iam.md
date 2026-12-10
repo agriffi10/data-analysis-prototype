@@ -229,7 +229,7 @@ by finding nothing when the endpoint changes shape.
 condition key, which is how the two event-source-mapping grants are written. `lambda:FunctionArn`
 pins the mapping to one function-name pattern — and, since a mapping is always in its function's
 region, pins the region too, which is the only other thing an `event-source-mapping:*` pattern could
-have added. That is why those three keep the wildcard: their sole resource type is the one the
+have added. That is why Create, Update and Delete keep the wildcard: their sole resource type is the one the
 condition already covers, so an ARN pattern would be ceremony. **Splitting the statement is not
 impossible** — built and measured, it costs a couple of hundred characters against roughly 3,600 of
 remaining budget — it just buys nothing.

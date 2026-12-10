@@ -705,7 +705,7 @@ def test_a_wildcard_resource_holds_nothing_unnarrowed(path: pathlib.Path | Plane
     """Every action on a ``Resource: "*"`` must be narrowed by something, or take no ARN at all.
 
     Not "only actions IAM defines no resource type for" — that was the rule before the
-    event-source-mapping statements, and they falsify it: three of their actions DO accept an
+    event-source-mapping statements, and they falsify it: two of their actions DO accept an
     ARN and sit on a wildcard, narrowed by a measured condition key instead. A scopable action
     narrowed by neither is a grant nobody narrowed, and it reads in a diff exactly like one that
     could not be.
@@ -737,7 +737,7 @@ def test_a_wildcard_resource_holds_nothing_unnarrowed(path: pathlib.Path | Plane
 def test_a_conditioned_wildcard_tests_a_key_its_actions_populate(path: pathlib.Path | PlaneGrant) -> None:
     """The other way a wildcard is forced: narrowed by a condition rather than by an ARN.
 
-    Two statements are shaped this way, and both are right to be. Three of their four actions do
+    Two statements are shaped this way, and both are right to be. Two of their three actions do
     accept an ``event-source-mapping`` ARN, but its UUID is generated at create time, so the only
     available pattern is the whole resource type — and ``lambda:FunctionArn`` already pins the
     function and, since a mapping shares its function's region, the region with it. That is
@@ -2071,3 +2071,31 @@ def test_the_elastic_ip_disassociation_matches_the_arn_ec2_passed_on_a_switch_of
     elsewhere = "arn:aws:ec2:us-west-2:696000197480:*/*"
     assert not any(fnmatch.fnmatchcase(elsewhere, pattern) for pattern in patterns), f"{patterns} admit {elsewhere}"
 
+
+
+@pytest.mark.parametrize("path", POLICIES, ids=lambda p: p.name)
+def test_a_policy_that_deletes_a_mapping_can_read_it_after_deleting_it(path: pathlib.Path | PlaneGrant) -> None:
+    """The provider's wait after a delete reads a mapping already gone, authorized on a bare ``*``.
+
+    With no function in that request, a ``lambda:FunctionArn`` condition cannot match, so the
+    read must sit on an unconditioned wildcard wherever the delete is granted.
+
+    Args:
+      path: The policy under test.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If the policy grants the delete without the unconditioned read.
+    """
+    statements = _statements(path)
+    if not any("lambda:DeleteEventSourceMapping" in _actions(s) for s in statements):
+        return
+    assert any(
+        s.get("Effect") == "Allow"
+        and s.get("Resource") == "*"
+        and "Condition" not in s
+        and "lambda:GetEventSourceMapping" in _actions(s)
+        for s in statements
+    ), f"{path.name} deletes event-source mappings but cannot read one after deleting it"
