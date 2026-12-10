@@ -11,6 +11,7 @@ Attributes:
   ROOT: The repository root.
   WORKFLOWS: The directory the jobs are derived from.
   INFRA: The OpenTofu tree the protected resources are read from.
+  SCRIPT: The script the teardown selects addresses from state with.
   GATE: The condition that keeps a job off while the stack is torn down.
   CREDENTIALS_ACTION: The action every job that reaches AWS uses to assume the deploy role.
   TEARDOWN: The one job that runs while the stack is off, as ``<workflow>:<job>``.
@@ -19,6 +20,7 @@ Attributes:
     loses them fails rather than passing over nothing.
 """
 
+import importlib.util
 import os
 import pathlib
 import re
@@ -32,6 +34,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 INFRA = ROOT / "infra"
+SCRIPT = ROOT / ".github" / "scripts" / "teardown_addresses.py"
 GATE = "vars.STACK_ENABLED != 'false'"
 CREDENTIALS_ACTION = "aws-actions/configure-aws-credentials"
 TEARDOWN = "deploy-infra.yml:teardown"
@@ -324,7 +327,7 @@ def test_every_resource_that_refuses_a_destroy_carries_the_protection_switch() -
 
 
 def test_the_teardown_lifts_the_protection_on_exactly_the_protected_types() -> None:
-    """The teardown finds what to unprotect by type, so its list of types must be this one.
+    """The teardown finds what to unprotect by type, so the script's types must be these.
 
     Args:
       None.
@@ -333,14 +336,13 @@ def test_the_teardown_lifts_the_protection_on_exactly_the_protected_types() -> N
       None.
 
     Raises:
-      AssertionError: If the lifting step names a different set of types, or names none.
+      AssertionError: If the script that selects the resources names a different set of types.
     """
-    steps = _documents()["deploy-infra.yml"]["jobs"]["teardown"]["steps"]
-    runs = [step["run"] for step in steps if "lift the destroy protections" in step.get("name", "")]
-    assert len(runs) == 1, "the protection-lifting step is gone or duplicated"
-    listed = re.search(r"\(((?:aws_\w+\|?)+)\)", runs[0])
-    assert listed, "the lifting step no longer reads types from state"
-    assert set(listed.group(1).split("|")) == PROTECTED_TYPES
+    spec = importlib.util.spec_from_file_location("teardown_addresses", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.PROTECTED_TYPES == PROTECTED_TYPES
 
 
 def test_only_the_teardown_lifts_the_destroy_protection() -> None:
@@ -366,3 +368,267 @@ def test_only_the_teardown_lifts_the_destroy_protection() -> None:
             setters.append(f"{name}:<workflow>")
     assert setters == [TEARDOWN], setters
     assert _documents()["deploy-infra.yml"]["jobs"]["teardown"]["env"]["TF_VAR_destroy_protection"] == "false"
+
+
+EXPECTED_LIFT = {
+    "aws_s3_bucket": r"force_destroy\s*=\s*!var\.destroy_protection\s*$",
+    "aws_athena_workgroup": r"force_destroy\s*=\s*!var\.destroy_protection\s*$",
+    "aws_ecr_repository": r"force_delete\s*=\s*!var\.destroy_protection\s*$",
+    "aws_cognito_user_pool": r'deletion_protection\s*=\s*var\.destroy_protection\s*\?\s*"ACTIVE"\s*:\s*"INACTIVE"\s*$',
+    "aws_dynamodb_table": r"deletion_protection_enabled\s*=\s*var\.destroy_protection\s*$",
+}
+
+
+def test_each_protection_points_the_right_way() -> None:
+    """Protection on means refusing a destroy; a reversed expression would empty production on apply.
+
+    Args:
+      None.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If any block's expression is not the one for its type, the root reads the
+        variable any way but `== "true"`, or a module call holding a protected resource does not
+        pass the root's value.
+    """
+    wrong = [
+        f"{file}: {address}"
+        for file, address, body in _resource_bodies()
+        if not re.search(EXPECTED_LIFT[address.split(".")[0]], body, re.MULTILINE)
+    ]
+    assert wrong == [], f"protections not written as expected: {wrong}"
+    root = (INFRA / "main.tf").read_text(encoding="utf-8")
+    assert re.search(r'^\s*destroy_protection\s*=\s*var\.destroy_protection\s*==\s*"true"\s*$', root, re.MULTILINE)
+    owning = {pathlib.Path(file).parts[1] for file, _, _ in _resource_bodies()}
+    calls = re.finditer(
+        r'^module\s+"(\w+)"\s*\{\n\s*source\s*=\s*"\./modules/([\w-]+)"\n(.*?)^\}',
+        "".join(path.read_text(encoding="utf-8") for path in sorted(INFRA.glob("*.tf"))),
+        re.MULTILINE | re.DOTALL,
+    )
+    unwired = [
+        name
+        for name, source, body in (call.groups() for call in calls)
+        if source in owning and not re.search(r"^\s*destroy_protection\s*=\s*local\.destroy_protection\s*$", body, re.MULTILINE)
+    ]
+    assert len(owning) == 10, f"the module sweep found {sorted(owning)}"
+    assert unwired == [], f"module calls that never lift their protection: {unwired}"
+
+
+FAKE_TOFU = r"""#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case "$1" in
+  state)
+    if [ "$2" = list ]; then
+      [ -z "${FAKE_FAIL_LIST:-}" ] || exit 1
+      cat "$FAKE_STATE"
+    else
+      address="${@: -1}"
+      grep -vxF -- "$address" "$FAKE_STATE" > "$FAKE_STATE.new" || true
+      mv "$FAKE_STATE.new" "$FAKE_STATE"
+    fi
+    ;;
+  destroy)
+    [ -z "${FAKE_STUCK:-}" ] || exit 0
+    for word in "$@"; do
+      case "$word" in -target=*) target="${word#-target=}" ;; esac
+    done
+    python3 "$FAKE_DROP" "$target"
+    ;;
+esac
+"""
+
+FAKE_DROP = """import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("t", os.environ["TEARDOWN_SCRIPT"])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+path = os.environ["FAKE_STATE"]
+lines = open(path).read().splitlines()
+kept = [line for line in lines if module.parse(line).top != sys.argv[1]]
+open(path, "w").write("".join(line + "\\n" for line in kept))
+"""
+
+HARNESS_STATE = """\
+data.aws_caller_identity.current
+aws_acm_certificate.api
+aws_route53_record.api_certificate_validation["api.dataquarry.app"]
+module.base.aws_iam_role.github_actions_deploy
+module.base.data.aws_iam_policy_document.deploy
+module.data.aws_s3_bucket.user_space
+module.analytics.aws_athena_workgroup.portal
+module.analytics.aws_lakeformation_data_lake_settings.this
+module.analytics.aws_lakeformation_permissions.provisioner_tag_associate["arn:aws:iam::1:role/a"]
+module.planes["file-ops"].aws_sqs_queue.requests
+"""
+
+
+def _step(name: str) -> dict[Any, Any]:
+    """One teardown step, found by the start of its name.
+
+    Args:
+      name: The start of the step's name.
+
+    Returns:
+      The step, as YAML loads it.
+
+    Raises:
+      AssertionError: If no step or more than one starts with the name.
+    """
+    steps = [s for s in _documents()["deploy-infra.yml"]["jobs"]["teardown"]["steps"] if s.get("name", "").startswith(name)]
+    assert len(steps) == 1, f"{len(steps)} teardown steps start with {name!r}"
+    return steps[0]
+
+
+def _run_step(tmp_path: pathlib.Path, name: str, state: str, **fake: str) -> tuple[subprocess.CompletedProcess, str, str]:
+    """Runs one teardown step's script under `bash -e` with a fake `tofu` over a state listing.
+
+    Args:
+      tmp_path: A scratch directory.
+      name: The start of the step's name.
+      state: The listing the fake `tofu` starts from.
+      **fake: Switches for the fake, such as FAKE_FAIL_LIST or FAKE_STUCK.
+
+    Returns:
+      The finished process, the listing afterwards, and every `tofu` invocation, one per line.
+
+    Raises:
+      AssertionError: If bash is not on PATH.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "tofu").write_text(FAKE_TOFU)
+    (bin_dir / "tofu").chmod(0o755)
+    (tmp_path / "drop.py").write_text(FAKE_DROP)
+    state_file, log = tmp_path / "state", tmp_path / "log"
+    state_file.write_text(state)
+    log.write_text("")
+    bash = shutil.which("bash")
+    assert bash, "bash is not on PATH"
+    step = _step(name)
+    result = subprocess.run(  # noqa: S603
+        [bash, "-e", "-c", step["run"]],
+        cwd=ROOT / step.get("working-directory", "."),
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "REPO_VARS": "{}",
+            "TF_VAR_github_repo": "owner/repo",
+            "FAKE_STATE": str(state_file),
+            "FAKE_LOG": str(log),
+            "FAKE_DROP": str(tmp_path / "drop.py"),
+            "TEARDOWN_SCRIPT": str(SCRIPT),
+            **fake,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    return result, state_file.read_text(), log.read_text()
+
+
+def test_the_steps_drain_everything_but_the_deploy_role(tmp_path: pathlib.Path) -> None:
+    """Detach, destroy and the final check, run in order, leave the deploy role and data sources.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If a step fails, the deploy role's module is ever targeted, the Lake
+        Formation resources are not taken out of state, or anything else is left.
+    """
+    detached, state, log = _run_step(tmp_path, "Take the Lake Formation", HARNESS_STATE)
+    assert detached.returncode == 0, detached.stderr
+    assert "aws_lakeformation" not in state and log.count("state rm") == 2
+    destroyed, state, log = _run_step(tmp_path, "Destroy everything", state)
+    assert destroyed.returncode == 0, destroyed.stdout + destroyed.stderr
+    assert "-target=module.base" not in log and log.count("destroy ") == 5
+    assert state.splitlines() == [
+        "data.aws_caller_identity.current",
+        "module.base.aws_iam_role.github_actions_deploy",
+        "module.base.data.aws_iam_policy_document.deploy",
+    ]
+    proved, _, _ = _run_step(tmp_path, "Prove only the deploy role", state)
+    assert proved.returncode == 0 and "title=Torn down::" in proved.stdout, proved.stdout + proved.stderr
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Apply the deploy role", "Take the Lake Formation", "Destroy everything", "Prove only the deploy role"],
+)
+def test_a_failed_state_listing_fails_every_step_that_reads_it(tmp_path: pathlib.Path, name: str) -> None:
+    """A listing that fails must stop the step, never read as an empty, finished state.
+
+    Args:
+      tmp_path: A scratch directory.
+      name: The start of the step's name.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If the step exits zero or reports an empty state.
+    """
+    result, _, log = _run_step(tmp_path, name, HARNESS_STATE, FAKE_FAIL_LIST="1")
+    assert result.returncode != 0, result.stdout
+    assert log.splitlines()[-1] == "state list", f"the step failed somewhere else: {log}"
+    assert not any(t in result.stdout for t in ("title=Nothing", "title=Torn down")), result.stdout
+
+
+def test_a_target_that_survives_its_destroy_stops_the_loop(tmp_path: pathlib.Path) -> None:
+    """A destroy that leaves its target would otherwise loop until the job's timeout.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If the step does not fail with its reason after one destroy.
+    """
+    result, _, log = _run_step(tmp_path, "Destroy everything", HARNESS_STATE, FAKE_STUCK="1")
+    assert result.returncode != 0 and "title=Destroy left a target::" in result.stdout, result.stdout
+    assert log.count("destroy ") == 1
+
+
+def test_the_final_check_sees_a_bucket_left_in_module_data(tmp_path: pathlib.Path) -> None:
+    """`module.data` holds the user-space bucket, and a check that reads it as a data source passes it.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If the check passes with the bucket still in state.
+    """
+    result, _, _ = _run_step(
+        tmp_path, "Prove only the deploy role", "module.base.aws_iam_role.r\nmodule.data.aws_s3_bucket.user_space\n"
+    )
+    assert result.returncode != 0 and "title=Resources remain::" in result.stdout, result.stdout
+    assert "module.data.aws_s3_bucket.user_space" in result.stdout
+
+
+def test_everything_the_destroy_depends_on_runs_before_it() -> None:
+    """The protections, the database sweep and the detach must precede the destroy, and fresh credentials it.
+
+    Args:
+      None.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If a step is out of order.
+    """
+    names = [s.get("name", "") for s in _documents()["deploy-infra.yml"]["jobs"]["teardown"]["steps"]]
+    destroy = next(i for i, n in enumerate(names) if n.startswith("Destroy everything"))
+    for before in ("Apply the deploy role", "Delete the portal's Glue", "Take the Lake Formation"):
+        assert next(i for i, n in enumerate(names) if n.startswith(before)) < destroy, before
+    assert names[destroy - 1].startswith("Refresh AWS credentials")

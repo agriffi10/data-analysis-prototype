@@ -36,7 +36,13 @@ must carry, which `lambdas/test_config_workflows.py` holds identical across step
   `module.shared_spaces`, which depends on `module.shared_space_storage`, so the settings are
   destroyed before that module's location grants are revoked, by a role that is then no longer an
   admin, and a re-run finds the settings already gone. They leave state before the destroy, and
-  the last step resets the admins to the deploy role alone.
+  the last step resets the admins to the deploy role alone. Every Lake Formation grant leaves
+  state with them: each holds what Lake Formation read back rather than what was granted, and
+  the provisioner tag grant's revoke is refused outright (infra/modules/analytics/README.md).
+- **Every cut of the state listing is one tested script.** Four `grep` pipelines each failed
+  differently in review — a SIGPIPE skipped a step, `module.data` read as a data source, a failed
+  listing read as empty — so `.github/scripts/teardown_addresses.py` parses addresses once, and
+  `lambdas/test_stack_switch.py` runs the steps themselves against a fake `tofu`.
 - **The Glue databases were never Terraform's.** The provisioning Lambdas create one per user and
   per shared space and tag each `portal-managed`; the job finds them by the tag while it still
   exists, grants itself DROP (admin status does not carry it on another role's database) and

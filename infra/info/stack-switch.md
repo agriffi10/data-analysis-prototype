@@ -21,7 +21,9 @@ user, file and table.
 
 A teardown leaves some things it cannot delete and that cost nothing: inactive `dat-prod-spa` task
 definition revisions, the KMS keys in their thirty-day pending-deletion window, and the
-`/aws/ecs/containerinsights/dat-prod-spa/performance` log group if the web tier ever ran.
+`/aws/ecs/containerinsights/dat-prod-spa/performance` log group if the web tier ever ran, and the
+stack's Lake Formation grants, which leave state rather than being revoked and name roles the
+teardown deletes. A rebuild recreates those roles under the same names, so the grants match again.
 
 ## Tearing down
 

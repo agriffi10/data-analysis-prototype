@@ -18,6 +18,7 @@ on:
     paths: ['infra/**', '.github/workflows/deploy-infra.yml',
             '.github/scripts/checkov-scan.sh', '.github/scripts/checkov-scan-test.sh',
             '.github/scripts/lambda_plan_guard.py', '.github/scripts/tf_var_guard.py',
+            '.github/scripts/teardown_addresses.py',
             '.github/scripts/summary-section.sh', '.github/scripts/checkov-plan-iam.sh',
             '.github/checkov-plan-accepted.txt', '.github/scripts/apply-gate.sh',
             '.github/scripts/checkov-enforced.sh', '.github/scripts/checkov-tf-population.sh',
@@ -29,6 +30,7 @@ on:
     paths: ['infra/**', '.github/workflows/deploy-infra.yml',
             '.github/scripts/checkov-scan.sh', '.github/scripts/checkov-scan-test.sh',
             '.github/scripts/lambda_plan_guard.py', '.github/scripts/tf_var_guard.py',
+            '.github/scripts/teardown_addresses.py',
             '.github/scripts/summary-section.sh', '.github/scripts/checkov-plan-iam.sh',
             '.github/checkov-plan-accepted.txt', '.github/scripts/apply-gate.sh',
             '.github/scripts/checkov-enforced.sh', '.github/scripts/checkov-tf-population.sh',
@@ -858,6 +860,12 @@ jobs:
             -backend-config="dynamodb_table=${{ secrets.TF_VAR_state_lock_table }}" \
             -backend-config="region=${{ vars.AWS_REGION }}"
 
+      # Every cut of `tofu state list` this job needs comes from .github/scripts/teardown_addresses.py,
+      # whose fixtures are lambdas/test_teardown_addresses.py. The listing is always captured first,
+      # `STATE=$(tofu state list)`, so a failed listing stops the step under `bash -e` instead of
+      # reading as an empty state; it is never piped into `grep -q`, which closes the pipe early and
+      # can kill `tofu` before the match is read.
+      #
       # `module.base` first: no other apply runs while the stack is off, so this is the only way a
       # grant the destroy turns out to need reaches the role. Then the protections, on every
       # resource of the five types that refuse a destroy, read from state rather than listed, so a
@@ -867,7 +875,8 @@ jobs:
         run: |
           python3 ../.github/scripts/tf_var_guard.py
           tofu apply -auto-approve -lock-timeout=10m -target=module.base
-          PROTECTED=$(tofu state list | grep -E '(^|\.)(aws_s3_bucket|aws_ecr_repository|aws_athena_workgroup|aws_cognito_user_pool|aws_dynamodb_table)\.[^.]+$' || true)
+          STATE=$(tofu state list)
+          PROTECTED=$(python3 ../.github/scripts/teardown_addresses.py protected <<< "$STATE")
           if [ -z "$PROTECTED" ]; then
             echo "::notice title=Nothing protected::no bucket, registry, workgroup, user pool or table is left in state."
             exit 0
@@ -900,18 +909,26 @@ jobs:
       # Formation admin and the tag still exists to find them by; databases without the tag are
       # not this stack's and are left alone. Admin status does not carry DROP on a database
       # another role created, so the role grants itself DROP on each one and its tables first.
+      #
+      # Only a tag that does not exist skips the sweep. Any other failure to read it stops the job,
+      # because the destroy deletes the tag and the databases could never be found by it again.
       - name: Delete the portal's Glue databases
         env:
           ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         run: |
           set -euo pipefail
-          if ! aws lakeformation get-lf-tag --tag-key portal-managed >/dev/null 2>&1; then
-            echo "::notice title=No tag::the portal-managed tag is gone, so no database is left to find by it."
-            exit 0
+          if ! aws lakeformation get-lf-tag --tag-key portal-managed >/dev/null 2>tag-error.log; then
+            if grep -q EntityNotFoundException tag-error.log; then
+              echo "::notice title=No tag::the portal-managed tag is gone, so no database is left to find by it."
+              exit 0
+            fi
+            cat tag-error.log >&2
+            exit 1
           fi
           DATABASES=$(aws lakeformation search-databases-by-lf-tags \
             --expression TagKey=portal-managed,TagValues=true \
-            --query 'DatabaseList[].Database.Name' --output json | jq -r '.[]')
+            --query 'DatabaseList[].Database.Name || `[]`' --output json)
+          NAMES=$(jq -r '.[]' <<< "$DATABASES")
           COUNT=0
           while IFS= read -r db; do
             [ -n "$db" ] || continue
@@ -923,23 +940,28 @@ jobs:
               --resource "$(jq -cn --arg d "$db" '{Table: {DatabaseName: $d, TableWildcard: {}}}')"
             aws glue delete-database --name "$db"
             COUNT=$((COUNT + 1))
-          done <<< "$DATABASES"
+          done <<< "$NAMES"
           echo "::notice title=Databases deleted::${COUNT} portal-managed Glue databases deleted."
 
-      # Destroying the data lake settings clears Lake Formation's admin list, and a destroy runs
-      # them early: `module.analytics` depends on `module.shared_spaces`, which depends on
-      # `module.shared_space_storage`, whose four location grants and registration are revoked
-      # after it. A revoke by a role that is no longer an admin is refused, and a re-run finds the
-      # settings already gone. So the settings leave state untouched, and the last step resets
-      # them.
-      - name: Keep the deploy role a Lake Formation admin through the destroy
+      # Two kinds of Lake Formation resource leave state rather than being destroyed. Destroying
+      # the data lake settings clears the admin list, and a destroy reaches them before
+      # `module.shared_space_storage`'s location grants (analytics depends on shared_spaces, which
+      # depends on shared_space_storage), whose revokes are then refused to a role that is no
+      # longer an admin. And every `aws_lakeformation_permissions` holds what Lake Formation read
+      # back rather than what was granted, so its revoke is refused outright
+      # (infra/modules/analytics/README.md). The grants name roles the destroy deletes; the last
+      # step resets the settings.
+      - name: Take the Lake Formation settings and grants out of state
         working-directory: infra
         run: |
           set -euo pipefail
-          ADDRESS=module.analytics.aws_lakeformation_data_lake_settings.this
-          if tofu state list | grep -qxF "$ADDRESS"; then
-            tofu state rm -lock-timeout=10m "$ADDRESS"
-          fi
+          STATE=$(tofu state list)
+          DETACH=$(python3 ../.github/scripts/teardown_addresses.py detach <<< "$STATE")
+          while IFS= read -r address; do
+            [ -n "$address" ] || continue
+            echo "Removing ${address} from state"
+            tofu state rm -lock-timeout=10m "$address"
+          done <<< "$DETACH"
 
       - name: Refresh AWS credentials before the destroy
         uses: aws-actions/configure-aws-credentials@v6
@@ -948,34 +970,32 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           retry-max-attempts: 3
 
-      # OpenTofu 1.8 has no -exclude, so the destroy targets every top-level address in state but
-      # `module.base`. Nothing in `module.base` depends on another module (its inputs are
-      # constructed strings), so destroying the targets' dependents never reaches it.
-      #
-      # One destroy per address, each written `-target="$address"`, because the lock-wait check in
-      # lambdas/test_config_workflows.py reads a literal flag with an expanded value and refuses an
-      # expanded list it cannot see into. A destroy takes the address's dependents with it, so an
-      # address an earlier pass already removed is skipped.
+      # OpenTofu 1.8 has no -exclude, so the destroy targets the top-level addresses in state other
+      # than `module.base`, one at a time. Nothing in `module.base` depends on another module (its
+      # inputs are constructed strings), so destroying a target's dependents never reaches it. Each
+      # pass reads state again, because a destroy takes the target's dependents with it, and a
+      # target that survives its own destroy stops the loop rather than spinning on it. Written
+      # `-target="$NEXT"` because the lock-wait check in lambdas/test_config_workflows.py reads a
+      # literal flag with an expanded value and refuses an expanded list it cannot see into.
       - name: Destroy everything but the deploy role
         working-directory: infra
         run: |
           python3 ../.github/scripts/tf_var_guard.py
-          ADDRESSES=$(tofu state list \
-            | grep -vE '^data\.|^module\.base[.[]' \
-            | grep -oE '^(module\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)' \
-            | sort -u || true)
-          if [ -z "$ADDRESSES" ]; then
-            echo "::notice title=Nothing to destroy::state holds nothing but module.base."
-            exit 0
-          fi
-          while IFS= read -r address; do
-            if ! tofu state list | grep -qE "^${address//./\\.}([.[]|$)"; then
-              echo "${address} is already gone."
-              continue
+          PREVIOUS=""
+          while true; do
+            STATE=$(tofu state list)
+            NEXT=$(python3 ../.github/scripts/teardown_addresses.py next <<< "$STATE")
+            if [ -z "$NEXT" ]; then
+              break
             fi
-            echo "Destroying ${address} and everything that depends on it"
-            tofu destroy -auto-approve -lock-timeout=10m -target="$address"
-          done <<< "$ADDRESSES"
+            if [ "$NEXT" = "$PREVIOUS" ]; then
+              echo "::error title=Destroy left a target::${NEXT} is still in state after its own destroy."
+              exit 1
+            fi
+            echo "Destroying ${NEXT} and everything that depends on it"
+            tofu destroy -auto-approve -lock-timeout=10m -target="$NEXT"
+            PREVIOUS="$NEXT"
+          done
         env:
           REPO_VARS: ${{ toJSON(vars) }}
           TF_VAR_aws_region: ${{ vars.AWS_REGION }}
@@ -1008,7 +1028,8 @@ jobs:
         working-directory: infra
         run: |
           set -euo pipefail
-          LEFT=$(tofu state list | grep -vE '(^|\.)data\.|^module\.base[.[]' || true)
+          STATE=$(tofu state list)
+          LEFT=$(python3 ../.github/scripts/teardown_addresses.py left <<< "$STATE")
           if [ -n "$LEFT" ]; then
             echo "::error title=Resources remain::state still holds:"
             echo "$LEFT"

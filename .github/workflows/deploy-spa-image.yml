@@ -217,6 +217,7 @@ jobs:
             ^\.github/scripts/checkov-scan-test\.sh$
             ^\.github/scripts/lambda_plan_guard\.py$
             ^\.github/scripts/tf_var_guard\.py$
+            ^\.github/scripts/teardown_addresses\.py$
             ^\.github/scripts/summary-section\.sh$
             ^\.github/scripts/checkov-plan-iam\.sh$
             ^\.github/checkov-plan-accepted\.txt$

@@ -287,6 +287,9 @@ NON_SCOPABLE = frozenset(
         "lakeformation:UpdateLFTag",
         "lakeformation:DeleteLFTag",
         "lakeformation:ListLFTags",
+        # The teardown finds the portal's databases by their tag with this. Measured as the ECR
+        # action above was: `implicitDeny` scoped to the catalog ARN, `allowed` on `"*"`.
+        "lakeformation:SearchDatabasesByLFTags",
         "states:ValidateStateMachineDefinition",
         "lambda:CreateEventSourceMapping",
         "lambda:ListEventSourceMappings",
