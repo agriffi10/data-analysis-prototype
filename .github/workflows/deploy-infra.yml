@@ -997,6 +997,11 @@ jobs:
       # target that survives its own destroy stops the loop rather than spinning on it. Written
       # `-target="$NEXT"` because the lock-wait check in lambdas/test_config_workflows.py reads a
       # literal flag with an expanded value and refuses an expanded list it cannot see into.
+      #
+      # Each target is refreshed before its destroy, because the destroy did not refresh a resource
+      # a failed earlier pass had already deleted: it called the delete on it, and AWS refuses a
+      # delete of something gone in ways the provider does not read as "already gone" (a mapping's
+      # delete is then authorized on "*", outside its function condition). A refresh drops it.
       - name: Destroy everything but the deploy role
         working-directory: infra
         run: |
@@ -1013,6 +1018,7 @@ jobs:
               exit 1
             fi
             echo "Destroying ${NEXT} and everything that depends on it"
+            tofu apply -refresh-only -auto-approve -lock-timeout=10m -target="$NEXT"
             tofu destroy -auto-approve -lock-timeout=10m -target="$NEXT"
             PREVIOUS="$NEXT"
           done

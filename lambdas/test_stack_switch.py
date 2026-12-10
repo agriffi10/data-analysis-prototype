@@ -693,3 +693,26 @@ def test_a_tagged_database_missing_from_the_listing_stops_the_sweep(tmp_path: pa
     )
     assert result.returncode != 0 and "payments carries the tag but is not in the catalog listing" in result.stderr
     assert "delete-database" not in log and "grant-permissions" not in log
+
+
+def test_every_destroy_is_preceded_by_a_refresh_of_its_target(tmp_path: pathlib.Path) -> None:
+    """A rerun after a partial destroy must drop what is already gone before deleting the rest.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If any destroy is not immediately preceded by a refresh-only apply of the
+        same target.
+    """
+    result, _, log = _run_step(tmp_path, "Destroy everything", HARNESS_STATE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = [line for line in log.splitlines() if line.startswith(("apply", "destroy"))]
+    destroys = [i for i, line in enumerate(lines) if line.startswith("destroy")]
+    assert destroys
+    for i in destroys:
+        target = lines[i].split("-target=")[-1]
+        assert i > 0 and lines[i - 1].startswith("apply -refresh-only") and lines[i - 1].endswith(f"-target={target}")

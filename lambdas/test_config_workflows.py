@@ -337,7 +337,7 @@ def _terraform_steps() -> list[tuple[str, dict, str | None, bool]]:
                 for step in job.get("steps") or []
                 if TOFU_RUN.search(step.get("run", ""))
             )
-    kinds = {TOFU_RUN.search(step["run"]).group(1) for _, step, _, _ in steps}
+    kinds = {kind for _, step, _, _ in steps for kind in TOFU_RUN.findall(step["run"])}
     assert kinds == {"plan", "apply", "destroy"}, f"expected a plan, an apply and a destroy step, found {sorted(kinds)}"
     return steps
 
