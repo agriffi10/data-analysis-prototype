@@ -46,7 +46,9 @@ must carry, which `lambdas/test_config_workflows.py` holds identical across step
 - **The Glue databases were never Terraform's.** The provisioning Lambdas create one per user and
   per shared space and tag each `portal-managed`; the job finds them by the tag while it still
   exists, grants itself DROP (admin status does not carry it on another role's database) and
-  deletes them.
+  deletes them. **The tag is not proof of ownership**: post-confirmation adopts and tags any
+  existing database named like a new user, so `.github/scripts/teardown_databases.py` deletes only
+  a database carrying a shared space's marker or younger than the user pool, and names the rest.
 - **The role's session is an hour.** The credentials are fetched again just before the destroy.
 
 **Do NOT** set `TF_VAR_destroy_protection` anywhere but the teardown job, or give a new bucket,

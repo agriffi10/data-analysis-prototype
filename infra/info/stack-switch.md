@@ -22,8 +22,17 @@ user, file and table.
 A teardown leaves some things it cannot delete and that cost nothing: inactive `dat-prod-spa` task
 definition revisions, the KMS keys in their thirty-day pending-deletion window, and the
 `/aws/ecs/containerinsights/dat-prod-spa/performance` log group if the web tier ever ran, and the
-stack's Lake Formation grants, which leave state rather than being revoked and name roles the
-teardown deletes. A rebuild recreates those roles under the same names, so the grants match again.
+stack's Lake Formation grants. Those leave state rather than being revoked, because Lake Formation
+refuses the revoke of a grant recorded as it was read back; they name only roles the teardown
+deletes, so they grant nothing to anything that survives. They are left live on purpose, and a
+rebuild recreates the roles under the same names, so a grant narrowed in code before a rebuild
+would be widened again by the old one: revoke the old ones first (`aws lakeformation
+list-permissions`, then revoke each exactly as listed) if a rebuild narrows any.
+
+**A tagged Glue database is deleted only if the stack provably made it**: a shared space's database
+carries a marker naming itself, and a user's cannot be older than the user pool. Any other tagged
+database is kept and named in the job summary, because post-confirmation tags whatever database has
+a new user's name.
 
 ## Tearing down
 
@@ -60,32 +69,38 @@ grants are revoked, so the settings leave state first.
 ## Turning it back on
 
 **This sequence has never been run end to end.** Expect to debug it the first time, and do the
-whole of it under the PR queue lock, because a merge's apply landing between steps 1 and 3 waits
+whole of it under the PR queue lock, because a merge's apply landing between steps 2 and 4 waits
 ten minutes for a Lambda image that does not exist yet and turns `main` red.
 
-1. Switch it on:
+1. Check the names a teardown freed are still free. Five bucket names (`dat-prod-user-space`,
+   `dat-prod-shared-space`, `dat-prod-athena-admin`, `dat-prod-archive`,
+   `dat-prod-archive-audit`) and the Cognito domain prefix `dat-prod-portal` carry no account
+   suffix, so anyone could have claimed them since. For each bucket, `aws s3api head-bucket
+   --bucket <name>` must answer 404: a 403 means someone else owns it, and the rebuild must not go
+   ahead until the name changes, because the deploy role still grants `s3:*` on those exact ARNs.
+2. Switch it on:
 
    ```bash
    gh variable set STACK_ENABLED --body true
    gh variable set LAMBDA_BUILDS_ENABLED --body true
    ```
 
-2. Create the two image registries, since nothing can push an image before they exist:
+3. Create the two image registries, since nothing can push an image before they exist:
 
    ```bash
    gh workflow run deploy-infra.yml --ref main -f action=registries
    ```
 
-3. Dispatch Deploy Lambda image on `main` with an empty tag, which builds the tip.
-4. Dispatch Deploy Infrastructure on `main` (`action` defaults to `apply`). It waits for the tip's
+4. Dispatch Deploy Lambda image on `main` with an empty tag, which builds the tip.
+5. Dispatch Deploy Infrastructure on `main` (`action` defaults to `apply`). It waits for the tip's
    Lambda image and builds everything else. The analytics module's README warns that a
    from-scratch apply may need a second run for the Lake Formation admins; dispatch it again if
    the first leaves any of them out.
-5. Dispatch Deploy Lambdas and Publish Config on `main`: the first points every function at the
+6. Dispatch Deploy Lambdas and Publish Config on `main`: the first points every function at the
    tip's image, the second writes the feature-flag document into the new user-space bucket. The
    one-shot migrations (Migrate system_settings, the ever-active backfill) have nothing to move in
    an empty stack and are not run.
-6. If the portal itself is wanted, turn the web tier on per [web-tier.md](web-tier.md). Its Deploy
+7. If the portal itself is wanted, turn the web tier on per [web-tier.md](web-tier.md). Its Deploy
    SPA image dispatch rebuilds the SPA image, since `TF_VAR_spa_image_tag` names one deleted with
    its registry.
 

@@ -18,7 +18,7 @@ on:
     paths: ['infra/**', '.github/workflows/deploy-infra.yml',
             '.github/scripts/checkov-scan.sh', '.github/scripts/checkov-scan-test.sh',
             '.github/scripts/lambda_plan_guard.py', '.github/scripts/tf_var_guard.py',
-            '.github/scripts/teardown_addresses.py',
+            '.github/scripts/teardown_addresses.py', '.github/scripts/teardown_databases.py',
             '.github/scripts/summary-section.sh', '.github/scripts/checkov-plan-iam.sh',
             '.github/checkov-plan-accepted.txt', '.github/scripts/apply-gate.sh',
             '.github/scripts/checkov-enforced.sh', '.github/scripts/checkov-tf-population.sh',
@@ -30,7 +30,7 @@ on:
     paths: ['infra/**', '.github/workflows/deploy-infra.yml',
             '.github/scripts/checkov-scan.sh', '.github/scripts/checkov-scan-test.sh',
             '.github/scripts/lambda_plan_guard.py', '.github/scripts/tf_var_guard.py',
-            '.github/scripts/teardown_addresses.py',
+            '.github/scripts/teardown_addresses.py', '.github/scripts/teardown_databases.py',
             '.github/scripts/summary-section.sh', '.github/scripts/checkov-plan-iam.sh',
             '.github/checkov-plan-accepted.txt', '.github/scripts/apply-gate.sh',
             '.github/scripts/checkov-enforced.sh', '.github/scripts/checkov-tf-population.sh',
@@ -906,13 +906,17 @@ jobs:
 
       # The provisioning Lambdas create one Glue database per user and per shared space, outside
       # Terraform, and tag each `portal-managed`. They go now, while the role is still a Lake
-      # Formation admin and the tag still exists to find them by; databases without the tag are
-      # not this stack's and are left alone. Admin status does not carry DROP on a database
-      # another role created, so the role grants itself DROP on each one and its tables first.
+      # Formation admin and the tag still exists to find them by. The tag alone is not proof the
+      # stack made a database, because post-confirmation tags whatever database has the new user's
+      # name; .github/scripts/teardown_databases.py deletes only a shared space's marked database or
+      # one younger than the user pool, and names every other one in the job summary. Admin status
+      # does not carry DROP on a database another role created, so the role grants itself DROP on
+      # each one and its tables first.
       #
       # Only a tag that does not exist skips the sweep. Any other failure to read it stops the job,
       # because the destroy deletes the tag and the databases could never be found by it again.
       - name: Delete the portal's Glue databases
+        working-directory: infra
         env:
           ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         run: |
@@ -925,13 +929,28 @@ jobs:
             cat tag-error.log >&2
             exit 1
           fi
-          DATABASES=$(aws lakeformation search-databases-by-lf-tags \
+          TAGGED=$(aws lakeformation search-databases-by-lf-tags \
             --expression TagKey=portal-managed,TagValues=true \
             --query 'DatabaseList[].Database.Name || `[]`' --output json)
-          NAMES=$(jq -r '.[]' <<< "$DATABASES")
+          CATALOG=$(aws glue get-databases --query 'DatabaseList || `[]`' --output json)
+          POOL_ID=$(tofu output -raw cognito_user_pool_id)
+          POOL_CREATED=$(aws cognito-idp describe-user-pool --user-pool-id "$POOL_ID" \
+            --query 'UserPool.CreationDate' --output text)
+          VERDICTS=$(python3 ../.github/scripts/teardown_databases.py "$TAGGED" "$CATALOG" "$POOL_CREATED")
+          {
+            echo "### Glue databases"
+            echo
+            echo '```'
+            echo "$VERDICTS"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           COUNT=0
-          while IFS= read -r db; do
-            [ -n "$db" ] || continue
+          while read -r verdict db reason; do
+            [ -n "$verdict" ] || continue
+            if [ "$verdict" != delete ]; then
+              echo "::notice title=Database kept::${db}: ${reason}"
+              continue
+            fi
             aws lakeformation grant-permissions \
               --principal "DataLakePrincipalIdentifier=${ROLE_ARN}" --permissions DROP \
               --resource "$(jq -cn --arg d "$db" '{Database: {Name: $d}}')"
@@ -940,7 +959,7 @@ jobs:
               --resource "$(jq -cn --arg d "$db" '{Table: {DatabaseName: $d, TableWildcard: {}}}')"
             aws glue delete-database --name "$db"
             COUNT=$((COUNT + 1))
-          done <<< "$NAMES"
+          done <<< "$VERDICTS"
           echo "::notice title=Databases deleted::${COUNT} portal-managed Glue databases deleted."
 
       # Two kinds of Lake Formation resource leave state rather than being destroyed. Destroying

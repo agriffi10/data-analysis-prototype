@@ -419,6 +419,9 @@ def test_each_protection_points_the_right_way() -> None:
 FAKE_TOFU = r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
+  output)
+    echo pool-1
+    ;;
   state)
     if [ "$2" = list ]; then
       [ -z "${FAKE_FAIL_LIST:-}" ] || exit 1
@@ -436,6 +439,19 @@ case "$1" in
     done
     python3 "$FAKE_DROP" "$target"
     ;;
+esac
+"""
+
+FAKE_AWS = r"""#!/usr/bin/env bash
+echo "aws $*" >> "$FAKE_LOG"
+case "$1 $2" in
+  "lakeformation get-lf-tag") exit 0 ;;
+  "lakeformation search-databases-by-lf-tags") echo '["alice", "payments", "sales"]' ;;
+  "glue get-databases")
+    echo '[{"Name": "alice", "CreateTime": "2026-07-01T10:00:00-04:00"},
+           {"Name": "payments", "CreateTime": "2025-01-01T00:00:00+00:00"},
+           {"Name": "sales", "CreateTime": "2026-08-01T00:00:00+00:00", "Parameters": {"dataquarry.shared-space": "sales"}}]' ;;
+  "cognito-idp describe-user-pool") echo "2026-06-11T15:18:16.123000-04:00" ;;
 esac
 """
 
@@ -499,6 +515,8 @@ def _run_step(tmp_path: pathlib.Path, name: str, state: str, **fake: str) -> tup
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "tofu").write_text(FAKE_TOFU)
     (bin_dir / "tofu").chmod(0o755)
+    (bin_dir / "aws").write_text(FAKE_AWS)
+    (bin_dir / "aws").chmod(0o755)
     (tmp_path / "drop.py").write_text(FAKE_DROP)
     state_file, log = tmp_path / "state", tmp_path / "log"
     state_file.write_text(state)
@@ -518,6 +536,8 @@ def _run_step(tmp_path: pathlib.Path, name: str, state: str, **fake: str) -> tup
             "FAKE_LOG": str(log),
             "FAKE_DROP": str(tmp_path / "drop.py"),
             "TEARDOWN_SCRIPT": str(SCRIPT),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            "ROLE_ARN": "arn:aws:iam::1:role/deploy",
             **fake,
         },
         capture_output=True,
@@ -632,3 +652,24 @@ def test_everything_the_destroy_depends_on_runs_before_it() -> None:
     for before in ("Apply the deploy role", "Delete the portal's Glue", "Take the Lake Formation"):
         assert next(i for i, n in enumerate(names) if n.startswith(before)) < destroy, before
     assert names[destroy - 1].startswith("Refresh AWS credentials")
+
+
+def test_the_sweep_deletes_only_the_databases_the_stack_made(tmp_path: pathlib.Path) -> None:
+    """A tagged database older than the user pool is kept and named; the summary precedes any delete.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If an adopted database is deleted, a stack database is kept, or the job
+        summary is missing the verdicts.
+    """
+    result, _, log = _run_step(tmp_path, "Delete the portal's Glue", "")
+    assert result.returncode == 0, result.stdout + result.stderr
+    deleted = [line.split()[-1] for line in log.splitlines() if line.startswith("aws glue delete-database")]
+    assert deleted == ["alice", "sales"]
+    assert "title=Database kept::payments:" in result.stdout
+    assert "skip payments" in (tmp_path / "summary").read_text()
