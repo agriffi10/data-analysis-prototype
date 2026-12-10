@@ -1,5 +1,7 @@
 # The web tier's switch
 
+*To remove the whole stack rather than its front door, see [stack-switch.md](stack-switch.md).*
+
 The portal's web tier — the `network` and `spa` modules — bills by the hour whether or not anyone
 uses it: the VPC's interface endpoints, the load balancer and its public IPv4 addresses, the Fargate
 task and Container Insights. Everything else in the stack bills by use and costs close to nothing

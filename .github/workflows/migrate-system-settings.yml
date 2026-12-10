@@ -59,6 +59,8 @@ env:
 
 jobs:
   migrate:
+    # Skipped while the whole stack is torn down: infra/info/stack-switch.md.
+    if: vars.STACK_ENABLED != 'false'
     runs-on: ubuntu-latest
     # A copy over a large space, and a finish that re-HEADs both sides of every recorded key, are
     # both long. The default six hours is the ceiling rather than an expectation; the record is

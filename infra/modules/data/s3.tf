@@ -13,7 +13,8 @@ resource "time_sleep" "wait_for_deploy_policy" {
 # CATALOG_IDENTIFIER_RE requires a leading lowercase letter, so neither can ever BE a username.
 # ADDING A THIRD MEANS RE-CHECKING THAT PROPERTY AGAINST THE REGEX, NOT AGAINST THIS LIST.
 resource "aws_s3_bucket" "user_space" {
-  bucket = var.user_space_bucket_name
+  bucket        = var.user_space_bucket_name
+  force_destroy = !var.destroy_protection
 
   # Wait out the IAM propagation window after the deploy policy settles.
   depends_on = [time_sleep.wait_for_deploy_policy]

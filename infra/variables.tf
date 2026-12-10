@@ -197,6 +197,17 @@ variable "web_tier_enabled" {
   }
 }
 
+variable "destroy_protection" {
+  description = "Whether the resources that refuse a destroy keep refusing it: every S3 bucket and ECR repository refuses while it holds anything, the Athena workgroup while it has query history, the Cognito pool and both session tables by their deletion protection. Exactly false lifts all of them, so a destroy empties and removes them. Only the teardown job of deploy-infra.yml sets it false, and it must be APPLIED before the destroy, because a destroy uses the values last applied. Never set it as a repository variable. infra/info/stack-switch.md."
+  type        = string
+  default     = "true"
+
+  validation {
+    condition     = contains(["true", "false"], var.destroy_protection)
+    error_message = "destroy_protection must be exactly true or false."
+  }
+}
+
 variable "spa_desired_count" {
   description = "Tasks the SPA service runs. Zero by default, so the very first apply can create a service before any image exists; a running deployment sets it to 1 or more, and the image pipeline REFUSES to report success at zero, where waiting for stability proves nothing. Set as the TF_VAR_spa_desired_count repo variable — deploy-infra.yml falls back to 0 so an unset variable never arrives as the empty string."
   type        = number

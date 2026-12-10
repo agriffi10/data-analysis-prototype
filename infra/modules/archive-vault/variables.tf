@@ -25,3 +25,9 @@ variable "account_id" {
   description = "AWS account ID — used to build the shared execution role's log-group ARNs and the constructed function ARNs."
   type        = string
 }
+
+variable "destroy_protection" {
+  description = "Whether this module's resources refuse a destroy while they hold anything. The root passes false only during a teardown; infra/info/stack-switch.md."
+  type        = bool
+  default     = true
+}

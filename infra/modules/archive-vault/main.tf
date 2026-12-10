@@ -7,7 +7,8 @@
 # route to archived bytes is a restore through this plane. README.md.
 
 resource "aws_s3_bucket" "archive" {
-  bucket = var.archive_bucket_name
+  bucket        = var.archive_bucket_name
+  force_destroy = !var.destroy_protection
 }
 
 resource "aws_s3_bucket_public_access_block" "archive" {

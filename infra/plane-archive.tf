@@ -199,6 +199,8 @@ module "archive" {
 module "archive_vault" {
   source = "./modules/archive-vault"
 
+  destroy_protection = local.destroy_protection
+
   archive_bucket_name = local.archive_bucket_name
   deploy_role_arn     = local.deploy_role_arn
   execution_role_arn  = local.archive_execution_role_arn

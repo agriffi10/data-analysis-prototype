@@ -9,7 +9,8 @@ resource "time_sleep" "wait_for_deploy_policy" {
 }
 
 resource "aws_s3_bucket" "artifacts" {
-  bucket = var.bucket_name
+  bucket        = var.bucket_name
+  force_destroy = !var.destroy_protection
 
   depends_on = [time_sleep.wait_for_deploy_policy]
 }

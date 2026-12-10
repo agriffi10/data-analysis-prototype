@@ -4,7 +4,8 @@
 // 3-5 billed, uncancellable hours. README.md.
 
 resource "aws_s3_bucket" "trail" {
-  bucket = var.trail_bucket_name
+  bucket        = var.trail_bucket_name
+  force_destroy = !var.destroy_protection
 }
 
 resource "aws_s3_bucket_public_access_block" "trail" {

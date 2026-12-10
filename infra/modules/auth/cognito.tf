@@ -91,7 +91,7 @@ resource "aws_cognito_user_pool" "portal" {
   }
 
   # Protects the user directory: a bad apply cannot destroy the pool.
-  deletion_protection = "ACTIVE"
+  deletion_protection = var.destroy_protection ? "ACTIVE" : "INACTIVE"
 }
 
 # ⚠ `data "aws_region" "current"` was REMOVED from this module and MUST NOT COME BACK. A

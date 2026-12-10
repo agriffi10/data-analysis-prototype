@@ -30,7 +30,7 @@ A web portal where authenticated users upload/download files to/from their own S
 Auth is a Cognito **User Pool**; the browser holds no AWS credentials. The object surface, the
 catalog and the control-plane queues sit behind one API (`api.dataquarry.app`). The portal is Next.js
 on a Node server behind an ALB, the only front door, off when idle; the browser holds no token and
-reaches AWS only for **presigned S3 bytes**. Status: greenfield, no production users yet.
+reaches AWS only for **presigned S3 bytes**. Status: torn down if `STACK_ENABLED=false`.
 
 ## Monorepo (npm workspaces)
 
