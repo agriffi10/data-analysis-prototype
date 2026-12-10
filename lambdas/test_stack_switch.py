@@ -432,6 +432,9 @@ case "$1" in
       mv "$FAKE_STATE.new" "$FAKE_STATE"
     fi
     ;;
+  apply)
+    if [ "$2" = -refresh-only ] && [ -n "${FAKE_FAIL_REFRESH:-}" ]; then exit 1; fi
+    ;;
   destroy)
     [ -z "${FAKE_STUCK:-}" ] || exit 0
     for word in "$@"; do
@@ -716,3 +719,21 @@ def test_every_destroy_is_preceded_by_a_refresh_of_its_target(tmp_path: pathlib.
     for i in destroys:
         target = lines[i].split("-target=")[-1]
         assert i > 0 and lines[i - 1].startswith("apply -refresh-only") and lines[i - 1].endswith(f"-target={target}")
+
+
+def test_a_refresh_that_fails_warns_and_the_destroy_still_runs(tmp_path: pathlib.Path) -> None:
+    """A half-destroyed config can fail a refresh-only plan that the destroy would not, so it warns.
+
+    Args:
+      tmp_path: A scratch directory.
+
+    Returns:
+      None.
+
+    Raises:
+      AssertionError: If a failed refresh stops the drain or goes unreported.
+    """
+    result, _, log = _run_step(tmp_path, "Destroy everything", HARNESS_STATE, FAKE_FAIL_REFRESH="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "title=Refresh skipped::" in result.stdout
+    assert sum(line.startswith("destroy") for line in log.splitlines()) == 5

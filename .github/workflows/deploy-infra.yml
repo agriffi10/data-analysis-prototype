@@ -1001,7 +1001,10 @@ jobs:
       # Each target is refreshed before its destroy, because the destroy did not refresh a resource
       # a failed earlier pass had already deleted: it called the delete on it, and AWS refuses a
       # delete of something gone in ways the provider does not read as "already gone" (a mapping's
-      # delete is then authorized on "*", outside its function condition). A refresh drops it.
+      # delete is then authorized on "*", outside its function condition). A refresh drops it. The
+      # refresh is best-effort: once part of the stack is gone a refresh-only plan can fail on a
+      # for_each keyed by a destroyed resource's attributes, which the destroy itself never
+      # evaluates, so a failed refresh warns and the destroy still runs and still stops the loop.
       - name: Destroy everything but the deploy role
         working-directory: infra
         run: |
@@ -1018,7 +1021,9 @@ jobs:
               exit 1
             fi
             echo "Destroying ${NEXT} and everything that depends on it"
-            tofu apply -refresh-only -auto-approve -lock-timeout=10m -target="$NEXT"
+            if ! tofu apply -refresh-only -auto-approve -lock-timeout=10m -target="$NEXT"; then
+              echo "::warning title=Refresh skipped::${NEXT} could not be refreshed, so it is destroyed as state records it."
+            fi
             tofu destroy -auto-approve -lock-timeout=10m -target="$NEXT"
             PREVIOUS="$NEXT"
           done
