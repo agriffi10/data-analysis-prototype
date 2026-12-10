@@ -222,6 +222,8 @@ resource "time_sleep" "wait_for_plane_grants" {
 # whole of what that ARN pattern could add — so the statement narrows by condition instead.
 # ListEventSourceMappings genuinely cannot be narrowed either way, having no resource types and
 # no condition keys, so it keeps a bare "*"; conditioning it would deny the call outright.
+# GetEventSourceMapping sits beside it: reading a mapping already deleted is authorized against
+# "*" with no function in the request, so the condition denied the wait after every destroy.
 # README.md.
 resource "aws_iam_policy" "deploy_notifications" {
   name        = "${var.project_name}-deploy-notifications"

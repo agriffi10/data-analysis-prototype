@@ -185,11 +185,10 @@ EXPECTED_ACTIONS = {
     },
     "FeedbackEventSourceMappingManage": {
         "lambda:CreateEventSourceMapping",
-        "lambda:GetEventSourceMapping",
         "lambda:UpdateEventSourceMapping",
         "lambda:DeleteEventSourceMapping",
     },
-    "FeedbackEventSourceMappingList": {"lambda:ListEventSourceMappings"},
+    "FeedbackEventSourceMappingList": {"lambda:ListEventSourceMappings", "lambda:GetEventSourceMapping"},
     "FeedbackEventSourceMappingTags": {"lambda:ListTags"},
     "FeedbackRolesManage": {
         "iam:GetRole",

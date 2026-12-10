@@ -40,7 +40,8 @@ Attributes:
     document that ships BOTH read ``allowed`` — and they must, since the SPA's grant is what the
     container pipeline pushes with every day. A simulate also caps its policy input at 2,000
     characters, so the shipped document cannot be handed to one whole.
-  NON_SCOPABLE: Every action IAM defines no resource type for, and therefore the only actions an
+  NON_SCOPABLE: Every action IAM defines no resource type for, or that AWS was measured
+    authorizing against ``"*"`` in a call the provider makes, and therefore the only actions an
     unconditioned ``Resource: "*"`` statement may hold anywhere in ``POLICIES``.
   CONDITION_NARROWED_ACTIONS: The second and ONLY other way a wildcard is forced — condition key
     to the actions measured to populate it. A key absent from here cannot narrow anything this
@@ -293,6 +294,12 @@ NON_SCOPABLE = frozenset(
         "states:ValidateStateMachineDefinition",
         "lambda:CreateEventSourceMapping",
         "lambda:ListEventSourceMappings",
+        # Scopable while the mapping exists, but the provider's wait after a delete, and its
+        # refresh of a mapping already gone, are authorized against "*" with no function ARN in
+        # the request: a teardown was refused on exactly that, and simulate reads `allowed` under
+        # the function condition and `implicitDeny` without it. Neither an ARN nor the condition
+        # can admit that call, so it takes the bare wildcard; it is a read.
+        "lambda:GetEventSourceMapping",
         "cloudtrail:DescribeTrails",
         "cloudtrail:ListTrails",
         # The session grant's six, each measured the same way before it was added: implicitDeny
@@ -310,7 +317,6 @@ CONDITION_NARROWED_ACTIONS = {
     "lambda:FunctionArn": frozenset(
         {
             "lambda:CreateEventSourceMapping",
-            "lambda:GetEventSourceMapping",
             "lambda:UpdateEventSourceMapping",
             "lambda:DeleteEventSourceMapping",
         }
@@ -990,7 +996,7 @@ UNNARROWED_WILDCARD_FIXTURES = (
         {
             "Sid": "X",
             "Effect": "Allow",
-            "Action": ["lambda:GetEventSourceMapping", "iam:PassRole"],
+            "Action": ["lambda:UpdateEventSourceMapping", "iam:PassRole"],
             "Resource": "*",
             "Condition": {"ArnLike": {"lambda:FunctionArn": "arn:aws:lambda:*:*:function:dat-*"}},
         },
@@ -1021,7 +1027,7 @@ UNNARROWED_WILDCARD_FIXTURES = (
         {
             "Sid": "X",
             "Effect": "Allow",
-            "Action": ["lambda:GetEventSourceMapping"],
+            "Action": ["lambda:UpdateEventSourceMapping"],
             "Resource": "*",
             "Condition": {"ArnLike": {"lambda:FunctionArn": "arn:aws:lambda:*:*:function:dat-*"}},
         },
